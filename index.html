@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f7fb"><title>OfficeFlow — Project Workspace</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+<aside id="sidebar">
+<div class="brand"><div class="brandmark">O</div><div><strong>OfficeFlow</strong><small>Personal workspace</small></div><button class="mobile-only icon" id="close-menu" aria-label="Close navigation">×</button></div>
+<button class="button primary new-project" data-create="project">＋ New project</button>
+<button id="home" class="nav-home">⌂ &nbsp; All projects</button>
+<div class="section-label">YOUR PROJECTS <span id="project-count">0</span></div>
+<nav id="projects" aria-label="Projects"></nav>
+<div class="side-bottom"><div class="storage"><i></i><div><b>Local storage</b><small>Data stays in this browser</small></div></div><button id="export">↓ &nbsp; Export backup</button><button id="import">↑ &nbsp; Import backup</button></div>
+</aside>
+<main>
+<header><div class="crumb"><button class="mobile-only icon" id="open-menu" aria-label="Open navigation">☰</button><button id="crumb-home">Workspace</button><span>/</span><b id="crumb-current">All projects</b></div><span id="save-label" class="saved"><i></i> Saved locally</span></header>
+<div class="content" id="content"></div>
+</main>
+</div>
+<dialog id="editor"><form id="editor-form"><div class="dialog-head"><h2 id="editor-title"></h2><button type="button" class="icon" id="close-dialog" aria-label="Close">×</button></div><div id="fields"></div><div class="dialog-actions"><button type="button" id="delete-item" class="danger hidden">Delete</button><button type="button" class="button secondary" id="cancel">Cancel</button><button type="submit" class="button primary" id="save-item">Save changes</button></div></form></dialog>
+<input type="file" id="backup-input" accept="application/json,.json" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
