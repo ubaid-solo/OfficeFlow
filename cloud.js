@@ -70,8 +70,6 @@
       $('authSignup').onclick=()=>this.mode('signup');
       $('authLogin').onclick=()=>this.mode('login');
       $('authForgot').onclick=()=>this.mode('forgot');
-      $('cloudSignOut').onclick=()=>void this.signOut();
-      $('cloudSyncBtn').onclick=()=>void this.manualSync();
       if (!cfg.url || !cfg.publishableKey || !window.supabase) {
         $('authSubmit').disabled=true;
         this.authMessage('Cloud connection is not configured. No workspace data has been sent.', 'error');

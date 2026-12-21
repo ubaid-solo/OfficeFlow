@@ -122,30 +122,23 @@
   }
 
   function render() {
-    renderProjects();
     const project = viewMode === 'project' ? activeProject() : null;
     if (viewMode === 'project' && !project) viewMode = 'dashboard';
     const showProject = viewMode === 'project' && !!project;
-    const showDashboard = ['dashboard','projects'].includes(viewMode) && state.projects.some(p=>!p.archived);
-    $('welcomeScreen').classList.toggle('hidden', !['dashboard','projects'].includes(viewMode)||state.projects.some(p=>!p.archived));
+    if (viewMode === 'projects') viewMode = 'dashboard';
+    const showDashboard = viewMode === 'dashboard';
     $('dashboardScreen').classList.toggle('hidden', !showDashboard);
     $('projectScreen').classList.toggle('hidden', !showProject);
-    $('breadcrumbProject').textContent = showProject ? project.name : ({projects:'Projects',day:'My Day',calendar:'Calendar',seo:'SEO Performance',files:'File Manager',reports:'Reports',trash:'Archive & Trash',settings:'Settings'}[viewMode]||'Projects');
-    $('breadcrumbHome').classList.toggle('current', !showProject);
-    if (showDashboard){renderDashboard();$('dashboardSummary').classList.toggle('hidden',viewMode==='projects');$('v3DashboardExtra').classList.toggle('hidden',viewMode==='projects');}
+    $('breadcrumbProject').textContent = showProject ? project.name : ({day:'My Day',calendar:'Calendar',seo:'SEO Performance',files:'Files',reports:'Reports',trash:'Archive & Trash',settings:'Settings'}[viewMode]||'Dashboard');
+    $('breadcrumbHome').classList.toggle('hidden', !showProject);
+    $('breadcrumbDivider').classList.toggle('hidden', !showProject);
+    if (showDashboard) renderDashboard();
     V3.renderPage(viewMode);
     if (!showProject) return;
 
     $('projectTitle').textContent = project.name;
-    $('projectDescription').textContent = project.description || 'Keep your work organised, one step at a time.';
-    const openTasks = project.tasks.filter(t => !t.done).length;
-    const doneTasks = project.tasks.filter(t => t.done).length;
-    $('openTaskCount').textContent = openTasks;
-    $('doneTaskCount').textContent = doneTasks;
-    $('articleCount').textContent = project.articles.length;
-    $('researchCount').textContent = project.research.length;
-    $('auditCount').textContent = project.audits.length;
-    $('strategyCount').textContent = project.strategies.length;
+    $('projectDescription').textContent = project.description;
+    $('projectDescription').classList.toggle('hidden', !project.description);
     $('tasksTabCount').textContent = project.tasks.length;
     $('articlesTabCount').textContent = project.articles.length;
     $('researchTabCount').textContent = project.research.length;
@@ -178,38 +171,15 @@
     renderStrategies(project);
   }
 
-  function renderProjects() {
-    const active=state.projects.filter(p=>!p.archived);
-    $('projectCount').textContent = active.length;
-    $('allProjectsBtn').classList.toggle('current', viewMode === 'dashboard');
-    const list = $('projectList');
-    if (!active.length) {
-      list.innerHTML = '<div class="sidebar-no-projects">No projects yet.<br>Create one to get started.</div>';
-      return;
-    }
-    list.innerHTML = active.map(p => {
-      const selected = viewMode === 'project' && p.id === state.activeProjectId;
-      const open = p.tasks.filter(t => !t.done).length;
-      return `<button class="project-item ${selected ? 'active' : ''}" data-project-id="${esc(p.id)}"><span class="project-folder">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-meta">${open}</span></button>`;
-    }).join('');
-  }
-
   function renderDashboard() {
     const projects = state.projects.filter(p=>!p.archived);
     const tasks = projects.flatMap(p => p.tasks);
-    const articles = projects.flatMap(p => p.articles);
-    const research = projects.flatMap(p => p.research);
-    const audits = projects.flatMap(p => p.audits);
-    const strategies = projects.flatMap(p => p.strategies);
     const done = tasks.filter(t => t.done).length;
+    const overdue = tasks.filter(t => !t.done && t.dueDate && t.dueDate < todayISO()).length;
     $('dashboardSummary').innerHTML = `
-      <div class="summary-card"><span class="summary-icon purple">▦</span><div><strong>${projects.length}</strong><small>Projects</small></div></div>
-      <div class="summary-card"><span class="summary-icon blue">☑</span><div><strong>${tasks.filter(t => !t.done).length}</strong><small>Open tasks</small></div></div>
-      <div class="summary-card"><span class="summary-icon green">✓</span><div><strong>${done}</strong><small>Completed</small></div></div>
-      <div class="summary-card"><span class="summary-icon orange">▤</span><div><strong>${articles.length}</strong><small>Articles</small></div></div>
-      <div class="summary-card"><span class="summary-icon blue">⌕</span><div><strong>${research.length}</strong><small>Research</small></div></div>
-      <div class="summary-card"><span class="summary-icon red">!</span><div><strong>${audits.filter(a => a.status !== 'resolved').length}</strong><small>Open audit issues</small></div></div>
-      <div class="summary-card"><span class="summary-icon violet">✦</span><div><strong>${strategies.length}</strong><small>Strategies</small></div></div>`;
+      <div class="summary-card"><span class="summary-icon blue">☑</span><div><small>Open tasks</small><strong>${tasks.length-done}</strong></div></div>
+      <div class="summary-card"><span class="summary-icon green">✓</span><div><small>Completed</small><strong>${done}</strong></div></div>
+      <div class="summary-card"><span class="summary-icon red">!</span><div><small>Overdue</small><strong>${overdue}</strong></div></div>`;
     renderProjectCards();
   }
 
@@ -218,6 +188,8 @@
     const matches = state.projects.filter(p=>!p.archived).filter(p => `${p.name} ${p.description || ''}`.toLowerCase().includes(query));
     $('projectBrowserCount').textContent = `${matches.length} ${matches.length === 1 ? 'project' : 'projects'}`;
     $('dashboardEmpty').classList.toggle('hidden', matches.length > 0);
+    $('dashboardEmptyTitle').textContent = query ? 'No matching projects' : 'No projects yet';
+    $('dashboardEmptyText').textContent = query ? 'Try another project name.' : 'Create your first project to get started.';
     $('projectGrid').innerHTML = matches.map(p => {
       const originalIndex = state.projects.findIndex(x => x.id === p.id);
       const totalTasks = p.tasks.length;
@@ -226,11 +198,10 @@
       const openTasks = totalTasks - doneTasks;
       const theme = originalIndex % 5;
       return `<article class="project-card theme-${theme}" data-open-project="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
-        <div class="project-card-top"><div class="project-card-mark">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</div><span class="project-card-arrow">↗</span></div>
-        <div class="project-card-main"><h3>${esc(p.name)}</h3><p>${esc(p.description || 'A place for your tasks, articles, research, audits, and strategy.')}</p></div>
-        <div class="project-card-metrics"><span><b>${openTasks}</b> open tasks</span><span><b>${p.articles.length}</b> articles</span><span><b>${p.research.length}</b> research</span><span><b>${p.audits.length}</b> audit</span><span><b>${p.strategies.length}</b> strategies</span></div>
-        <div class="project-progress"><div class="project-progress-label"><span>Task progress</span><b>${progress}%</b></div><div class="progress-track"><i style="width:${progress}%"></i></div></div>
-        <div class="project-card-footer"><span>Open workspace</span><span>${doneTasks} of ${totalTasks} tasks done</span></div>
+        <div class="project-card-top"><div class="project-card-mark">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</div><span class="project-card-arrow" aria-hidden="true">↗</span></div>
+        <div class="project-card-main"><h3>${esc(p.name)}</h3>${p.description ? `<p>${esc(p.description)}</p>` : ''}</div>
+        <div class="project-card-metrics"><span><b>${openTasks}</b> open tasks</span><span><b>${p.articles.length}</b> articles</span></div>
+        ${totalTasks ? `<div class="project-progress"><div class="project-progress-label"><span>${doneTasks} of ${totalTasks} tasks done</span><b>${progress}%</b></div><div class="progress-track"><i style="width:${progress}%"></i></div></div>` : ''}
       </article>`;
     }).join('');
   }
@@ -662,10 +633,6 @@
   }
 
   // Project navigation and dashboard.
-  $('projectList').addEventListener('click', event => {
-    const button = event.target.closest('[data-project-id]'); if (!button) return;
-    openProject(button.dataset.projectId);
-  });
   $('projectGrid').addEventListener('click', event => {
     const card = event.target.closest('[data-open-project]'); if (card) openProject(card.dataset.openProject);
   });
@@ -674,10 +641,7 @@
     if (card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openProject(card.dataset.openProject); }
   });
   $('projectSearch').addEventListener('input', renderProjectCards);
-  $('allProjectsBtn').addEventListener('click', goHome);
   $('breadcrumbHome').addEventListener('click', goHome);
-  $('newProjectBtn').addEventListener('click', () => openModal('project'));
-  $('welcomeCreateBtn').addEventListener('click', () => openModal('project'));
   $('dashboardCreateBtn').addEventListener('click', () => openModal('project'));
   $('editProjectBtn').addEventListener('click', () => openModal('editProject'));
 
@@ -798,15 +762,13 @@
   });
   $('modalBackdrop').addEventListener('click', event => { if (!busy && event.target === $('modalBackdrop')) closeModal(); });
   document.addEventListener('keydown', event => { if (!$('modalBackdrop').classList.contains('hidden')) V3.trap(event,$('modalBackdrop')); if (!busy && event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
-  $('exportBtn').addEventListener('click', exportBackup);
-  $('topExportBtn').addEventListener('click', exportBackup);
-  $('importBtn').addEventListener('click', () => $('importFileInput').click());
   $('importFileInput').addEventListener('change', event => importBackup(event.target.files?.[0]));
   $('openSidebar').addEventListener('click', () => $('sidebar').classList.add('open'));
   $('closeSidebar').addEventListener('click', () => $('sidebar').classList.remove('open'));
+  $('sidebarScrim').addEventListener('click', () => $('sidebar').classList.remove('open'));
+  document.addEventListener('keydown', e=>{if(e.key==='Escape')$('sidebar').classList.remove('open')});
 
-  $('migrateLocalBtn').addEventListener('click', migrateLegacy);
-  V3.init({getState:()=>state,getProject:activeProject,getView:()=>viewMode,setView:v=>{viewMode=v;render();},setTab:t=>{activeTab=t;render();},openProject,openModal,render,save:saveState,toast:showToast,download:downloadAttachment,getAttachment,deleteProject,exportBackup,cloud});
+  V3.init({getState:()=>state,getProject:activeProject,getView:()=>viewMode,setView:v=>{viewMode=v==='projects'?'dashboard':v;render();},setTab:t=>{activeTab=t;render();},openProject,openModal,render,save:saveState,toast:showToast,download:downloadAttachment,getAttachment,deleteProject,exportBackup,migrateLegacy,hasLegacy:()=>!!loadState().projects.length,cloud});
   cloud.start({
     onWorkspace: workspace => {
       const current=state.activeProjectId;
@@ -814,7 +776,6 @@
       if(current&&state.projects.some(p=>p.id===current)) state.activeProjectId=current;
       else if(viewMode==='project') {viewMode='dashboard';activeTab='tasks';}
       closeModal(); render(); V3.onWorkspace();
-      $('migrateLocalBtn').classList.toggle('hidden', !loadState().projects.length);
     },
     onLock: () => {
       state=blankState(); viewMode='dashboard'; activeTab='tasks'; closeModal(); V3.onLock();
@@ -823,7 +784,7 @@
       for (const id of ['projectGrid','todoList','doneList','articleBoard','researchGrid','auditGrid','strategyGrid']) {
         const element=$(id); if(element)element.textContent='';
       }
-      for(const e of ['v3Page','v3DashboardExtra','v3TaskList','v3ProjectOverview','v3ProjectFiles'])if($(e))$(e).textContent='';
+      for(const e of ['v3Page','v3TaskList','v3ProjectOverview','v3ProjectFiles'])if($(e))$(e).textContent='';
       $('projectTitle').textContent='';$('projectDescription').textContent='';
       $('projectSearch').value='';$('researchSearch').value='';$('auditSearch').value='';$('strategySearch').value='';
     },

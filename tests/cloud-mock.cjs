@@ -33,8 +33,10 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  a.el('authSignup').click();assert.equal(a.el('authName').required,true);a.el('authName').value='Test-User';a.el('authEmail').value='test@example.test';a.el('authPassword').value='short';await a.cloud.submitAuth();assert.equal(signups.length,0);
  a.el('authPassword').value='strong-test-only-password';await a.cloud.submitAuth();assert.equal(signups[0].options.data.display_name,'Test-User');assert.equal(a.el('authName').disabled,true);
  await login(a,'alice@example.test');
- a.el('welcomeCreateBtn').click();a.el('fieldName').value='Private Alice project';a.el('fieldDescription').value='Only Alice';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
+ assert(!a.el('projectList'));assert(!a.el('newProjectBtn'));assert(!a.el('topExportBtn'));assert(!a.el('cloudSignOut'));assert(!a.d.querySelector('[data-v3-nav=projects]'));assert.equal(a.d.querySelectorAll('[data-v3-nav=dashboard]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));assert.equal(a.d.querySelectorAll('#dashboardCreateBtn').length,1);
+ a.el('dashboardCreateBtn').click();a.el('fieldName').value='Private Alice project';a.el('fieldDescription').value='Only Alice';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
  assert.equal(rows.get('alice').workspace.projects[0].name,'Private Alice project');
+ a.d.querySelector('[data-v3-nav=dashboard]').click();assert.equal(a.el('projectGrid').querySelectorAll('[data-open-project]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));a.el('projectGrid').querySelector('[data-open-project]').click();assert(a.el('dashboardScreen').classList.contains('hidden'));assert(!a.el('projectScreen').classList.contains('hidden'));
  a.el('addTaskBtn').click();a.el('fieldTitle').value='Alice task';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(20);assert.equal(rows.get('alice').workspace.projects[0].tasks.length,1);
  const b=device();await wait(10);await login(b,'alice@example.test');assert(b.el('projectGrid').textContent.includes('Private Alice project'));
  // Cloud files isolated by path and persist across same-account devices.
@@ -73,7 +75,7 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  a.el('v3DialogForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
  assert.equal(rows.get('alice').workspace.projects[0].seoRows[0].clicks,15);
  a.d.querySelector('[data-v3-nav="reports"]').click();assert(a.el('v3Page').textContent.includes('Private Alice project'));
- a.d.querySelector('[data-v3-nav="settings"]').click();a.el('v3Theme').value='dark';a.el('v3Theme').dispatchEvent(new a.w.Event('change',{bubbles:true}));await wait(20);assert.equal(a.d.documentElement.dataset.theme,'dark');
+ a.d.querySelector('[data-v3-nav="settings"]').click();assert.equal(a.d.querySelectorAll('[data-v3-action=backup]').length,1);assert.equal(a.d.querySelectorAll('[data-v3-action=signout]').length,1);assert.equal(a.d.querySelectorAll('[data-v3-action=sync]').length,1);a.el('v3Theme').value='dark';a.el('v3Theme').dispatchEvent(new a.w.Event('change',{bubbles:true}));await wait(20);assert.equal(a.d.documentElement.dataset.theme,'dark');
  // Different-device edits on different records must merge rather than overwrite.
  await b.cloud.refresh();let base=JSON.parse(JSON.stringify(rows.get('alice').workspace)),la=JSON.parse(JSON.stringify(base)),lb=JSON.parse(JSON.stringify(base));la.projects[0].description='Device A description';lb.projects[0].tasks[0].description='Device B task description';
  assert.equal(await a.cloud.save(la),true);assert.equal(await b.cloud.save(lb),true);assert.equal(rows.get('alice').workspace.projects[0].description,'Device A description');assert.equal(rows.get('alice').workspace.projects[0].tasks[0].description,'Device B task description');
@@ -84,5 +86,5 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  await b.cloud.manualSync();assert.equal(b.cloud.conflict,false);assert(b.el('projectGrid').textContent.includes('Device A updated'));
  await a.cloud.signOut();await wait(10);assert(a.el('officeflowShell').classList.contains('hidden'));assert(!a.el('projectGrid').textContent.includes('Private Alice'));assert(!a.el('projectTitle').textContent);
  for(const x of [a,b,c])x.dom.window.close();
- console.log('PASS: auth gate, regression flows, account isolation, attachments, recurrence, checklist, tags, Trash restore, global search, month/week/day calendar, CSV parser, manual SEO, reporting, dark theme, disjoint-device merge, conflict handling and logout.');
+ console.log('PASS: dashboard-only projects, simplified navigation, auth gate, regression flows, account isolation, attachments, recurrence, checklist, tags, Trash restore, global search, month/week/day calendar, CSV parser, manual SEO, reporting, dark theme, disjoint-device merge, conflict handling and logout.');
 })().catch(e=>{console.error(e);process.exit(1)});

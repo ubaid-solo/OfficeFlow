@@ -18,3 +18,6 @@ Public signup is hidden in the personal OfficeFlow interface because the owner a
 
 ## Test scope
 The mocked browser integration test covers login gates, account isolation, cross-device reads, private file access, task creation, recurrence, checklist, tag, trash restoration, searches, calendar, SEO CSV parser and manual entry, reports, theme, distinct-record merge and overlapping edit conflict behavior. The existing hosted Supabase RLS and private bucket were inspected without reading user data. Actual authenticated production usability and email/reset tests require the owner’s own browser/session. No real user records were modified during development testing.
+
+## V3.1 — Glossy workspace
+Dashboard is the sole project directory, with a single create action and concise cards. Removed the sidebar project list, separate Projects route, repeated dashboard activity panels and duplicated sidebar backup/account controls. Account, backups, local import, sync and appearance are available in Settings. Task cards retain advanced actions through More. Light and dark glass palettes, compact navigation, clearer responsive tabs and a mobile navigation scrim. No database or authentication policy changes.
