@@ -1,186 +1,823 @@
 (() => {
-'use strict';
-const $=id=>document.getElementById(id);
-const KEY='officeflow_workspace_v1', DB='officeflow_attachments_v1', STORE='files';
-const stages={tasks:['todo','done'],articles:['topic','doing','done']};
-const labels={todo:'To do',done:'Done',topic:'Topic',doing:'Doing',tasks:'Tasks',articles:'Articles',research:'Research / Competitors',audits:'Audit',strategies:'Strategy'};
-const collections=['tasks','articles','research','audits','strategies'], libraries=['research','audits','strategies'];
-const auditStatuses=['open','investigating','resolved'], strategyStatuses=['idea','planned','in-progress','implemented'];
-const uid=()=>crypto.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2);
-const now=()=>new Date().toISOString();
-const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const human=x=>String(x??'').replaceAll('-',' ').replace(/^./,c=>c.toUpperCase());
-const date=x=>{if(!x)return '';const d=new Date(String(x).slice(0,10)+'T00:00:00');return Number.isNaN(+d)?'':d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})};
-const url=x=>{try{const u=new URL(x);return ['http:','https:'].includes(u.protocol)?u.href:''}catch{return ''}};
-const valid=(x,choices,fallback)=>choices.includes(x)?x:fallback;
-const text=x=>typeof x==='string'?x:String(x??'');
-function normalize(input) {
- if(!input||!Array.isArray(input.projects))throw Error('Invalid OfficeFlow backup');
- const projects=input.projects.filter(p=>p&&typeof p==='object').map(p=>{
-  const result={id:text(p.id)||uid(),name:text(p.name)||'Untitled project',description:text(p.description),createdAt:text(p.createdAt)||now()};
-  for(const c of collections)result[c]=(Array.isArray(p[c])?p[c]:[]).filter(i=>i&&typeof i==='object').map(i=>{
-   const base={id:text(i.id)||uid(),title:text(i.title)||'Untitled',createdAt:text(i.createdAt)||now(),updatedAt:text(i.updatedAt)||now(),url:text(i.url),notes:text(i.notes)};
-   if(c==='tasks')return {...base,description:text(i.description),done:i.done===true,priority:valid(i.priority,['low','medium','high'],'medium'),dueDate:text(i.dueDate),completedAt:text(i.completedAt)};
-   if(c==='articles')return {...base,status:valid(i.status,stages.articles,'topic'),previousWorkflowStage:text(i.previousWorkflowStage)};
-   base.attachments=(Array.isArray(i.attachments)?i.attachments:[]).filter(f=>f&&typeof f==='object'&&f.id).map(f=>({id:text(f.id),name:text(f.name)||'attachment',type:text(f.type)||'application/octet-stream',size:Math.max(0,Number(f.size)||0)}));
-   if(c==='audits')return {...base,type:text(i.type)||'Other',severity:valid(i.severity,['low','medium','high','critical'],'medium'),status:valid(i.status,auditStatuses,'open')};
-   if(c==='strategies')return {...base,category:text(i.category)||'Other',status:valid(i.status,strategyStatuses,'idea')};
-   return base;
-  });
-  for(const b of (Array.isArray(p.blogs)?p.blogs:[]))if(b&&typeof b==='object'&&!result.articles.some(a=>a.id===b.id))result.articles.push({id:text(b.id)||uid(),title:text(b.title)||'Untitled article',notes:text(b.notes),url:text(b.url),status:b.status==='pending'?'topic':b.status==='live'?'done':'doing',previousWorkflowStage:text(b.status),createdAt:text(b.createdAt)||now(),updatedAt:text(b.updatedAt)||now()});
-  return result;
- });
- return {version:3,projects,activeProjectId:input.activeProjectId??null};
-}
-let state={version:3,projects:[],activeProjectId:null}, storageError=false;
-try{const old=localStorage.getItem(KEY);if(old)state=normalize(JSON.parse(old))}catch(e){storageError=true;console.error(e)}
-let projectId=null,tab='tasks',query='',auditFilter='all',edit=null,drag=null,timer,dbPromise;
-function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(timer);timer=setTimeout(()=>$('toast').classList.remove('show'),3500)}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state));$('save-label').innerHTML='<i></i> Saved locally';return true}catch(e){$('save-label').textContent='Not saved';toast('Browser storage is unavailable or full. Export a backup.');console.error(e);return false}}
-function project(){return state.projects.find(p=>p.id===projectId)}
-function openProject(id){projectId=id;state.activeProjectId=id;tab='tasks';query='';auditFilter='all';save();render();$('sidebar').classList.remove('open')}
-function home(){projectId=null;query='';render();$('sidebar').classList.remove('open')}
-function stat(title,n){return '<div class="stat"><span>'+esc(title)+'</span><strong>'+n+'</strong></div>'}
-function statsFor(items){const task=items.flatMap(p=>p.tasks);return '<div class="stats">'+stat('Open tasks',task.filter(t=>!t.done).length)+stat('Completed tasks',task.filter(t=>t.done).length)+stat('Articles',items.reduce((n,p)=>n+p.articles.length,0))+stat('Research',items.reduce((n,p)=>n+p.research.length,0))+stat('Open audit issues',items.reduce((n,p)=>n+p.audits.filter(a=>a.status!=='resolved').length,0))+stat('Strategies',items.reduce((n,p)=>n+p.strategies.length,0))+'</div>'}
-function searchBox(placeholder){return '<label class="search"><span>⌕</span><input id="search" type="search" placeholder="'+esc(placeholder)+'" value="'+esc(query)+'" aria-label="'+esc(placeholder)+'"></label>'}
-function render(){
- const p=project();if(!p)projectId=null;
- $('project-count').textContent=state.projects.length;
- $('home').classList.toggle('active',!p);
- $('projects').innerHTML=state.projects.map(x=>'<button class="project-link '+(p?.id===x.id?'active':'')+'" data-open="'+esc(x.id)+'"><span class="folder">'+esc(x.name[0].toUpperCase())+'</span><span class="project-name">'+esc(x.name)+'</span><small>'+x.tasks.filter(t=>!t.done).length+'</small></button>').join('')||'<p class="subtle" style="padding:0 8px">No projects yet.</p>';
- $('crumb-current').textContent=p?.name||'All projects';
- if(!p){
-  if(!state.projects.length){$('content').innerHTML='<section class="empty-home"><div><div class="hero-icon">▦</div><h1>Keep every project moving.</h1><p>Create a project to manage your tasks, articles, research, audits and strategies in one workspace.</p><button class="button primary" data-create="project">＋ Create your first project</button></div></section>';return}
-  $('content').innerHTML='<div class="page-heading"><div><div class="eyebrow">Workspace</div><h1>Your projects</h1><p>Manage office work across all your projects.</p></div><button class="button primary" data-create="project">＋ New project</button></div>'+statsFor(state.projects)+'<div class="toolbar">'+searchBox('Search projects...')+'<span class="subtle" id="results-count"></span></div><div class="project-grid" id="results"></div>';renderResults();return;
- }
- $('content').innerHTML='<div class="page-heading"><div class="heading-group"><div class="hero-icon">▦</div><div><div class="eyebrow">Project workspace</div><h1>'+esc(p.name)+'</h1><p>'+esc(p.description||'Manage your project work.')+'</p></div></div><div class="heading-actions"><button class="button secondary" data-edit="project" data-id="'+esc(p.id)+'">✎ Edit</button></div></div>'+statsFor([p])+'<nav class="tabs" aria-label="Project sections">'+collections.map(c=>'<button class="tab '+(c===tab?'active':'')+'" data-tab="'+c+'" aria-current="'+(c===tab?'page':'false')+'">'+labels[c]+' <small>'+p[c].length+'</small></button>').join('')+'</nav><div id="panel"></div>';
- renderPanel(p);
-}
-function renderResults(){
- const r=$('results');if(!r)return;
- if(!project()){
- const items=state.projects.filter(p=>(p.name+' '+p.description).toLowerCase().includes(query.toLowerCase()));
- $('results-count').textContent=items.length+' project'+(items.length===1?'':'s');
- r.innerHTML=items.map((p,i)=>{let done=p.tasks.filter(t=>t.done).length,percent=p.tasks.length?Math.round(done/p.tasks.length*100):0;return '<article class="project-card" tabindex="0" role="button" data-open="'+esc(p.id)+'" style="--project-color:'+['#8069d7','#4597c8','#399e7b','#cd8946','#a46bc1'][i%5]+'"><div class="card-top"><span class="folder-large">'+esc(p.name[0].toUpperCase())+'</span><span class="arrow">↗</span></div><h3>'+esc(p.name)+'</h3><p>'+esc(p.description||'Project workspace')+'</p><div class="metrics"><span>'+ (p.tasks.length-done)+' open tasks</span><span>'+p.articles.length+' articles</span><span>'+p.research.length+' research</span><span>'+p.audits.length+' audits</span><span>'+p.strategies.length+' strategies</span></div><div class="progress"><div class="progress-label"><span>Task progress</span><b>'+percent+'%</b></div><div class="track"><i style="width:'+percent+'%"></i></div></div></article>'}).join('')||'<p class="empty">No matching projects.</p>';return;
- }
- const p=project(), items=p[tab].filter(i=>[i.title,i.notes,i.url,i.category,i.type,i.status,...(i.attachments||[]).map(f=>f.name)].join(' ').toLowerCase().includes(query.toLowerCase())&&(tab!=='audits'||auditFilter==='all'||i.status===auditFilter));
- r.innerHTML=items.map(i=>libraryCard(i,tab)).join('')||'<p class="empty">No '+(query?'matching entries':'entries yet. Add your first entry')+'.</p>';
-}
-function renderPanel(p){
- const description={tasks:'Drag a task between To do and Done, or use the checkbox.',articles:'Move ideas from Topic to Doing to Done.',research:'Collect competitor links, observations and files.',audits:'Record project issues and track their resolution.',strategies:'Save your plans, growth ideas and implementation documents.'};
- const add={tasks:'Add task',articles:'Add article',research:'Add entry',audits:'Log issue',strategies:'Add strategy'};
- $('panel').innerHTML='<div class="panel-head"><div><h2>'+labels[tab]+'</h2><p>'+description[tab]+'</p></div><button class="button primary" data-create="'+tab+'">＋ '+add[tab]+'</button></div>';
- if(stages[tab]){
-  $('panel').insertAdjacentHTML('beforeend','<div class="board" style="--columns:'+stages[tab].length+'">'+stages[tab].map(status=>{const items=p[tab].filter(i=>(tab==='tasks'?(i.done?'done':'todo'):i.status)===status);return '<section class="column" data-status="'+status+'"><div class="col-head"><span><i class="dot"></i>'+labels[status]+'</span><b class="count">'+items.length+'</b></div>'+ (items.map(i=>boardCard(i,tab)).join('')||'<div class="empty">Drop cards here</div>')+'</section>'}).join('')+'</div>');
- }else{
-  $('panel').insertAdjacentHTML('beforeend','<div class="toolbar">'+searchBox('Search titles, notes, URLs or filenames...')+(tab==='audits'?'<select class="filter" id="audit-filter" aria-label="Filter audit issues"><option value="all">All statuses</option>'+auditStatuses.map(s=>'<option value="'+s+'" '+(s===auditFilter?'selected':'')+'>'+human(s)+'</option>').join('')+'</select>':'')+'</div><div class="library-grid" id="results"></div>');renderResults();
- }
-}
-function boardCard(i,c){
- const task=c==='tasks', status=task?(i.done?'done':'todo'):i.status;
- return '<article class="card '+(task&&i.done?'done-task':'')+'" draggable="true" data-card="'+esc(i.id)+'"><div class="card-head"><span class="drag" title="Drag card">⠿</span>'+(task?'<input type="checkbox" aria-label="Mark '+esc(i.title)+' complete" data-toggle="'+esc(i.id)+'" '+(i.done?'checked':'')+'>':'')+'<div class="card-title">'+esc(i.title)+'</div><button class="icon" data-edit="'+c+'" data-id="'+esc(i.id)+'" aria-label="Edit '+esc(i.title)+'">✎</button></div>'+((task?i.description:i.notes)?'<p>'+esc(task?i.description:i.notes)+'</p>':'')+'<div class="card-meta">'+(task?'<span class="tag '+i.priority+'">'+human(i.priority)+' priority</span>'+(i.dueDate?'<span class="'+(!i.done&&i.dueDate<today()?'overdue':'')+'">Due '+esc(date(i.dueDate))+'</span>':''):(url(i.url)?'<a href="'+esc(url(i.url))+'" target="_blank" rel="noopener noreferrer">Open reference ↗</a>':'')+(i.previousWorkflowStage?'<span>Previously: '+esc(human(i.previousWorkflowStage))+'</span>':''))+'<label>Move <select data-move="'+esc(i.id)+'" aria-label="Move '+esc(i.title)+'">'+stages[c].map(s=>'<option value="'+s+'" '+(s===status?'selected':'')+'>'+labels[s]+'</option>').join('')+'</select></label></div></article>';
-}
-function libraryCard(i,c){
- const tag=(value)=>value?'<span class="tag '+esc(value)+'">'+esc(human(value))+'</span>':'';
- return '<article class="library-card"><div class="card-top"><span class="folder-large">'+({research:'⌕',audits:'!',strategies:'✦'}[c])+'</span><div class="card-heading"><h3>'+esc(i.title)+'</h3><small>Updated '+esc(date(i.updatedAt))+'</small></div><button class="icon" data-edit="'+c+'" data-id="'+esc(i.id)+'" aria-label="Edit '+esc(i.title)+'">✎</button></div><div class="tags">'+tag(i.type||i.category)+tag(i.severity)+tag(i.status)+'</div>'+(i.notes?'<p>'+esc(i.notes)+'</p>':'')+(url(i.url)?'<a href="'+esc(url(i.url))+'" target="_blank" rel="noopener noreferrer">↗ '+esc(i.url)+'</a>':'')+(i.attachments||[]).map(f=>'<button class="file-chip" data-download="'+esc(f.id)+'" title="Download '+esc(f.name)+'"><span class="file-ext">'+esc(f.name.split('.').pop().slice(0,6).toUpperCase())+'</span><span>'+esc(f.name)+'</span>↓</button>').join('')+'<div class="library-footer"><span>'+i.attachments.length+' attachment'+(i.attachments.length===1?'':'s')+'</span><button class="link-button" data-edit="'+c+'" data-id="'+esc(i.id)+'">Edit details</button></div></article>';
-}
-function field(label,name,val='',type='text',required=false){return '<div class="field"><label for="f-'+name+'">'+label+(required?' *':'')+'</label><input id="f-'+name+'" name="'+name+'" type="'+type+'" value="'+esc(val)+'" '+(required?'required':'')+'></div>'}
-function area(label,name,val='',long=false){return '<div class="field"><label for="f-'+name+'">'+label+'</label><textarea id="f-'+name+'" name="'+name+'" class="'+(long?'long':'')+'">'+esc(val)+'</textarea></div>'}
-function select(label,name,options,val){return '<div class="field"><label for="f-'+name+'">'+label+'</label><select id="f-'+name+'" name="'+name+'">'+options.map(s=>'<option value="'+esc(s)+'" '+(s===val?'selected':'')+'>'+esc(labels[s]||human(s))+'</option>').join('')+'</select></div>'}
-function openEditor(c,id=null){
- const p=project();if(c!=='project'&&!p)return;const item=id?(c==='project'?state.projects.find(x=>x.id===id):p[c].find(x=>x.id===id)):null;
- if(id&&!item)return;
- edit={c,id,projectId:p?.id};const names={project:'project',tasks:'task',articles:'article',research:'research entry',audits:'audit issue',strategies:'strategy'};$('editor-title').textContent=(item?'Edit ':'Add ')+names[c];
- $('delete-item').classList.toggle('hidden',!item);
- let fields='';
- if(c==='project') fields=field('Project name','name',item?.name,'text',true)+area('Description','description',item?.description);
- else{
- fields=field(c==='articles'?'Article title / topic':c==='audits'?'Issue / error title':'Title','title',item?.title,'text',true);
- if(c==='tasks')fields+=area('Details','description',item?.description)+'<div class="form-grid">'+select('Priority','priority',['low','medium','high'],item?.priority||'medium')+field('Due date','dueDate',item?.dueDate,'date')+'</div>'+select('Section','status',stages.tasks,item?.done?'done':'todo');
- if(c==='articles')fields+=select('Section','status',stages.articles,item?.status||'topic')+field('Article / reference URL','url',item?.url,'url')+area('Notes','notes',item?.notes);
- if(libraries.includes(c)){
-  if(c==='audits')fields+='<div class="form-grid">'+select('Issue type','type',['SEO','Technical','Content','Design / UI','Performance','Other'],item?.type||'SEO')+select('Severity','severity',['low','medium','high','critical'],item?.severity||'medium')+'</div>'+select('Status','status',auditStatuses,item?.status||'open');
-  if(c==='strategies')fields+='<div class="form-grid">'+select('Category','category',['SEO','Content','Marketing','Product','Development','Operations','Other'],item?.category||'Content')+select('Status','status',strategyStatuses,item?.status||'idea')+'</div>';
-  fields+=field(c==='audits'?'Affected URL':'URL / Reference link','url',item?.url,'url')+area(c==='audits'?'Issue details / Notes':c==='strategies'?'Strategy / Plan / Notes':'Text / Notes','notes',item?.notes,c==='strategies');
-  fields+='<div class="field"><label for="files">Attachments (up to 50 MB each)</label><div class="attachment-picker"><input type="file" id="files" multiple name="files"><p class="subtle">PDF, Markdown, Word, Excel, CSV, images, or other files.</p></div></div>';
-  if(item?.attachments?.length)fields+='<div class="field"><label>Saved attachments — uncheck to remove</label>'+item.attachments.map(f=>'<label class="keep-file"><input type="checkbox" name="keep" value="'+esc(f.id)+'" checked>'+esc(f.name)+'</label>').join('')+'</div>';
- }
- }
- $('fields').innerHTML=fields;$('editor').showModal();
-}
-function closeEditor(){if($('editor').open)$('editor').close();edit=null}
-function database(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{const req=indexedDB.open(DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(STORE))req.result.createObjectStore(STORE,{keyPath:'id'})};req.onsuccess=()=>resolve(req.result);req.onerror=()=>{dbPromise=null;reject(req.error)}});return dbPromise}
-async function fileBatch(puts=[],deletes=[]){if(!puts.length&&!deletes.length)return;const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readwrite'),st=tx.objectStore(STORE);for(const f of puts)st.put(f);for(const id of deletes)st.delete(id);tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error('File storage failed'))})}
-async function getFile(id){const db=await database();return new Promise((resolve,reject)=>{const r=db.transaction(STORE).objectStore(STORE).get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
-function download(blob,name){const link=document.createElement('a'),u=URL.createObjectURL(blob);link.href=u;link.download=name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-async function saveEditor(e){
- e.preventDefault();if(!edit)return;const current=edit,{c,id}=current,p=state.projects.find(x=>x.id===current.projectId),f=new FormData(e.target),v=Object.fromEntries(f),button=$('save-item');
- button.disabled=true;
- try{
- if(c==='project'){const name=v.name.trim();if(!name)throw Error('Enter a project name.');if(id){const item=state.projects.find(x=>x.id===id);if(!item)throw Error('Project not found.');Object.assign(item,{name,description:v.description.trim()})}else{const item={id:uid(),name,description:v.description.trim(),createdAt:now()};for(const k of collections)item[k]=[];state.projects.push(item);projectId=item.id;tab='tasks';query=''}}
- else{
-  if(!p)throw Error('Project no longer exists.');const old=id?p[c].find(x=>x.id===id):null,title=v.title.trim();if(!title)throw Error('Enter a title.');const data={...old,id:id||uid(),title,createdAt:old?.createdAt||now(),updatedAt:now()};
-  let removed=[];
-  if(c==='tasks')Object.assign(data,{description:v.description.trim(),priority:v.priority,dueDate:v.dueDate,done:v.status==='done',completedAt:v.status==='done'?(old?.completedAt||now()):''});
-  else{if(v.url&&!url(v.url.trim()))throw Error('Use a valid HTTP or HTTPS URL.');Object.assign(data,{url:v.url.trim(),notes:v.notes.trim()});if(c==='articles')data.status=v.status}
-  if(libraries.includes(c)){
-   if(c==='audits')Object.assign(data,{type:v.type,severity:v.severity,status:v.status});
-   if(c==='strategies')Object.assign(data,{category:v.category,status:v.status});
-   const picked=Array.from($('files').files);if(picked.some(f=>f.size>50*1024*1024))throw Error('Each attachment must be 50 MB or smaller.');
-   const keep=new Set(f.getAll('keep'));data.attachments=(old?.attachments||[]).filter(x=>keep.has(x.id));removed=(old?.attachments||[]).filter(x=>!keep.has(x.id)).map(x=>x.id);
-   const records=picked.map(file=>({id:uid(),name:file.name,size:file.size,type:file.type||'application/octet-stream',blob:file}));
-   await fileBatch(records);data.attachments.push(...records.map(({blob,...meta})=>meta));
+  'use strict';
+
+  const STORAGE_KEY = 'officeflow_workspace_v1';
+  const DB_NAME = 'officeflow_attachments_v1';
+  const DB_STORE = 'files';
+  const ARTICLE_STAGES = [
+    { id: 'topic', label: 'Topic', color: '#9b86e5', hint: 'Ideas to explore' },
+    { id: 'doing', label: 'Doing', color: '#6a94d8', hint: 'Currently in progress' },
+    { id: 'done', label: 'Done', color: '#55ad83', hint: 'Finished articles' }
+  ];
+  const $ = (id) => document.getElementById(id);
+  const makeId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const todayISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  };
+
+  let state = loadState();
+  let viewMode = 'dashboard';
+  let activeTab = 'tasks';
+  let modalMode = null;
+  let editingId = null;
+  let toastTimer = null;
+  let attachmentDbPromise = null;
+
+  function blankState() { return { version: 3, activeProjectId: null, projects: [] }; }
+  function normaliseProject(project) {
+    const p = project && typeof project === 'object' ? project : {};
+    if (!Array.isArray(p.tasks)) p.tasks = [];
+    if (!Array.isArray(p.articles)) p.articles = [];
+    // Migrate legacy Blog Tracker records into Articles without discarding the
+    // original workflow label. Pending becomes Topic, Live becomes Done, and
+    // intermediate production stages become Doing.
+    if (Array.isArray(p.blogs) && p.blogs.length) {
+      const migratedIds = new Set(p.articles.map(item => item.id).filter(Boolean));
+      const oldArticles = p.blogs.filter(item => !item.id || !migratedIds.has(item.id)).map(item => {
+        const oldStatus = String(item.status || 'pending').toLowerCase().replaceAll(' ', '-');
+        const status = oldStatus === 'pending' ? 'topic' : oldStatus === 'live' ? 'done' : 'doing';
+        return { ...item, status, previousWorkflowStage: item.previousWorkflowStage || oldStatus };
+      });
+      p.articles.push(...oldArticles);
+    }
+    if (!Array.isArray(p.research)) p.research = [];
+    if (!Array.isArray(p.audits)) p.audits = [];
+    if (!Array.isArray(p.strategies)) p.strategies = [];
+    p.tasks.forEach(t => { if (typeof t.done !== 'boolean') t.done = false; });
+    p.articles.forEach(a => { if (!ARTICLE_STAGES.some(s => s.id === a.status)) a.status = 'topic'; });
+    p.research.forEach(r => { if (!Array.isArray(r.attachments)) r.attachments = []; });
+    p.audits.forEach(a => { if (!Array.isArray(a.attachments)) a.attachments = []; });
+    p.strategies.forEach(st => { if (!Array.isArray(st.attachments)) st.attachments = []; });
+    delete p.blogs;
+    return p;
   }
-  if(old)Object.assign(old,data);else p[c].unshift(data);
-  if(save()){try{await fileBatch([],removed)}catch(e){console.warn(e)}}else{closeEditor();render();return}
- }
- const ok=save();closeEditor();render();if(ok)toast('Changes saved.');
- }catch(e){console.error(e);toast(e.message||'Could not save.')}finally{button.disabled=false}
-}
-async function deleteEditor(){if(!edit)return;const {c,id,projectId:pid}=edit,p=state.projects.find(x=>x.id===pid);
- if(!confirm(c==='project'?'Delete this project and all its entries? Export a backup first if needed.':'Delete this entry?'))return;
- let ids=[];
- if(c==='project'){const item=state.projects.find(x=>x.id===id);if(item)ids=libraries.flatMap(k=>item[k].flatMap(i=>i.attachments.map(f=>f.id)));state.projects=state.projects.filter(x=>x.id!==id);projectId=null}
- else if(p){const entry=p[c].find(x=>x.id===id);ids=(entry?.attachments||[]).map(f=>f.id);p[c]=p[c].filter(x=>x.id!==id)}
- if(save()){try{await fileBatch([],ids)}catch(e){console.warn(e)}}
- closeEditor();render();toast('Entry removed.');
-}
-function move(id,status){const p=project();if(!p||!stages[tab]?.includes(status))return;const i=p[tab].find(x=>x.id===id);if(!i)return;if(tab==='tasks'){i.done=status==='done';i.completedAt=i.done?(i.completedAt||now()):''}else i.status=status;i.updatedAt=now();save();render()}
-function toData(blob){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(blob)})}
-function fromData(data){const i=data.indexOf(',');if(i<0||!/^data:.*;base64,/.test(data.slice(0,i+1)))throw Error('Invalid attachment in backup');const raw=atob(data.slice(i+1)),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));return new Blob([bytes],{type:data.slice(5,i).split(';')[0]})}
-async function exportBackup(){
- $('export').disabled=true;
- try{const payload={...state,app:'OfficeFlow',exportedAt:now(),attachmentData:[]};
-  for(const p of state.projects)for(const c of libraries)for(const i of p[c])for(const f of i.attachments){const r=await getFile(f.id);if(!r?.blob)throw Error('Missing attachment: '+f.name+'. Restore or remove this attachment before backing up.');payload.attachmentData.push({...f,dataUrl:await toData(r.blob)})}
-  download(new Blob([JSON.stringify(payload)],{type:'application/json'}),'officeflow-backup-'+today()+'.json');toast('Backup downloaded.');
- }catch(e){toast(e.message||'Backup failed.')}finally{$('export').disabled=false}
-}
-async function importBackup(file){
- if(!file)return;
- try{const raw=JSON.parse(await file.text()),incoming=normalize(raw);
- if(!confirm('Import '+incoming.projects.length+' project(s)? This replaces the current workspace. Export a backup first if you need it.'))return;
- const entries=new Map((Array.isArray(raw.attachmentData)?raw.attachmentData:[]).filter(x=>x?.id).map(x=>[x.id,x]));const records=[];
- for(const p of incoming.projects)for(const c of libraries)for(const i of p[c])for(const f of i.attachments){const stored=entries.get(f.id);if(!stored?.dataUrl)throw Error('Backup is missing attachment: '+f.name);const blob=fromData(stored.dataUrl);if(blob.size>50*1024*1024)throw Error('An attachment exceeds the 50 MB limit.');f.id=uid();f.size=blob.size;records.push({...f,blob})}
- await fileBatch(records);const previous=state;state=incoming;if(!save()){state=previous;throw Error('Could not import data; browser storage is unavailable or full.')}home();toast('Backup imported.');
- }catch(e){console.error(e);toast(e.message||'Invalid backup.')}finally{$('backup-input').value=''}
-}
-document.addEventListener('click',async e=>{
- const b=e.target.closest('[data-create],[data-open],[data-tab],[data-edit],[data-download]');if(!b)return;
- if(b.dataset.create)openEditor(b.dataset.create);
- else if(b.dataset.open)openProject(b.dataset.open);
- else if(b.dataset.tab){tab=b.dataset.tab;query='';auditFilter='all';render()}
- else if(b.dataset.edit)openEditor(b.dataset.edit,b.dataset.id);
- else if(b.dataset.download){try{const file=await getFile(b.dataset.download);if(!file?.blob)throw Error('Attachment not found');download(file.blob,file.name)}catch(e){toast(e.message)}}
-});
-document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('article[data-open]')){e.preventDefault();openProject(e.target.dataset.open)}});
-document.addEventListener('input',e=>{if(e.target.id==='search'){query=e.target.value;renderResults()}});
-document.addEventListener('change',e=>{if(e.target.dataset.toggle)move(e.target.dataset.toggle,e.target.checked?'done':'todo');else if(e.target.dataset.move)move(e.target.dataset.move,e.target.value);else if(e.target.id==='audit-filter'){auditFilter=e.target.value;renderResults()}});
-document.addEventListener('dragstart',e=>{const card=e.target.closest('[data-card]');if(!card)return;drag={id:card.dataset.card,tab,projectId};e.dataTransfer.setData('text/plain',drag.id);e.dataTransfer.effectAllowed='move';card.classList.add('dragging')});
-document.addEventListener('dragover',e=>{const col=e.target.closest('[data-status]');if(!col||!drag||drag.tab!==tab||drag.projectId!==projectId)return;e.preventDefault();document.querySelectorAll('.column.over').forEach(x=>{if(x!==col)x.classList.remove('over')});col.classList.add('over');e.dataTransfer.dropEffect='move'});
-document.addEventListener('dragleave',e=>{const col=e.target.closest('[data-status]');if(col&&!col.contains(e.relatedTarget))col.classList.remove('over')});
-document.addEventListener('drop',e=>{const col=e.target.closest('[data-status]');if(!col||!drag)return;e.preventDefault();if(drag.tab===tab&&drag.projectId===projectId)move(drag.id,col.dataset.status);drag=null});
-document.addEventListener('dragend',()=>{drag=null;document.querySelectorAll('.dragging,.over').forEach(x=>x.classList.remove('dragging','over'))});
-$('editor-form').addEventListener('submit',saveEditor);$('close-dialog').onclick=$('cancel').onclick=closeEditor;$('delete-item').onclick=deleteEditor;$('editor').addEventListener('close',()=>{edit=null});$('home').onclick=$('crumb-home').onclick=home;$('open-menu').onclick=()=>$('sidebar').classList.add('open');$('close-menu').onclick=()=>$('sidebar').classList.remove('open');$('export').onclick=exportBackup;$('import').onclick=()=>$('backup-input').click();$('backup-input').onchange=e=>importBackup(e.target.files[0]);
-render();if(storageError){$('save-label').textContent='Storage unavailable';toast('Previous data could not be read. Import a backup if available.')}
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return blankState();
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.projects)) return blankState();
+      parsed.projects = parsed.projects.map(normaliseProject);
+      parsed.version = 3;
+      return parsed;
+    } catch (error) {
+      console.warn('Could not load saved workspace:', error);
+      return blankState();
+    }
+  }
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const status = document.querySelector('.save-status');
+      if (status) status.innerHTML = '<i></i> All changes saved';
+    } catch (error) {
+      showToast('Could not save. Browser storage may be full. Export a backup.');
+      console.error(error);
+    }
+  }
+  function activeProject() { return state.projects.find(p => p.id === state.activeProjectId) || null; }
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function formatDate(value) {
+    if (!value) return '';
+    const date = new Date(`${String(value).slice(0,10)}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+  function showToast(message) {
+    const toast = $('toast');
+    toast.textContent = message;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
+  }
+  function safeHttpUrl(value) {
+    if (!value) return '';
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+    } catch { return ''; }
+  }
+  function openProject(id) {
+    if (!state.projects.some(p => p.id === id)) return;
+    state.activeProjectId = id;
+    viewMode = 'project';
+    activeTab = 'tasks';
+    saveState();
+    render();
+    $('sidebar').classList.remove('open');
+  }
+  function goHome() {
+    viewMode = 'dashboard';
+    render();
+    $('sidebar').classList.remove('open');
+  }
+
+  function render() {
+    renderProjects();
+    const project = viewMode === 'project' ? activeProject() : null;
+    if (viewMode === 'project' && !project) viewMode = 'dashboard';
+    const showProject = viewMode === 'project' && !!project;
+    const showDashboard = viewMode === 'dashboard' && state.projects.length > 0;
+    $('welcomeScreen').classList.toggle('hidden', state.projects.length > 0);
+    $('dashboardScreen').classList.toggle('hidden', !showDashboard);
+    $('projectScreen').classList.toggle('hidden', !showProject);
+    $('breadcrumbProject').textContent = showProject ? project.name : 'All projects';
+    $('breadcrumbHome').classList.toggle('current', !showProject);
+    if (showDashboard) renderDashboard();
+    if (!showProject) return;
+
+    $('projectTitle').textContent = project.name;
+    $('projectDescription').textContent = project.description || 'Keep your work organised, one step at a time.';
+    const openTasks = project.tasks.filter(t => !t.done).length;
+    const doneTasks = project.tasks.filter(t => t.done).length;
+    $('openTaskCount').textContent = openTasks;
+    $('doneTaskCount').textContent = doneTasks;
+    $('articleCount').textContent = project.articles.length;
+    $('researchCount').textContent = project.research.length;
+    $('auditCount').textContent = project.audits.length;
+    $('strategyCount').textContent = project.strategies.length;
+    $('tasksTabCount').textContent = project.tasks.length;
+    $('articlesTabCount').textContent = project.articles.length;
+    $('researchTabCount').textContent = project.research.length;
+    $('auditTabCount').textContent = project.audits.length;
+    $('strategyTabCount').textContent = project.strategies.length;
+
+    $('tasksPanel').classList.toggle('hidden', activeTab !== 'tasks');
+    $('articlesPanel').classList.toggle('hidden', activeTab !== 'articles');
+    $('researchPanel').classList.toggle('hidden', activeTab !== 'research');
+    $('auditPanel').classList.toggle('hidden', activeTab !== 'audit');
+    $('strategyPanel').classList.toggle('hidden', activeTab !== 'strategy');
+    document.querySelectorAll('.workspace-tab').forEach(btn => {
+      const active = btn.dataset.tab === activeTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    const hints = {
+      tasks: 'Drag tasks between To do and Done.',
+      articles: 'Move each article from Topic to Doing to Done.',
+      research: 'Keep competitor research, notes, and files together.',
+      audit: 'Log project issues, attach evidence, and track fixes.',
+      strategy: 'Keep project plans, decisions, and strategic ideas in one place.'
+    };
+    $('tabHint').textContent = hints[activeTab] || '';
+    renderTasks(project);
+    renderArticles(project);
+    renderResearch(project);
+    renderAudits(project);
+    renderStrategies(project);
+  }
+
+  function renderProjects() {
+    $('projectCount').textContent = state.projects.length;
+    $('allProjectsBtn').classList.toggle('current', viewMode === 'dashboard');
+    const list = $('projectList');
+    if (!state.projects.length) {
+      list.innerHTML = '<div class="sidebar-no-projects">No projects yet.<br>Create one to get started.</div>';
+      return;
+    }
+    list.innerHTML = state.projects.map(p => {
+      const selected = viewMode === 'project' && p.id === state.activeProjectId;
+      const open = p.tasks.filter(t => !t.done).length;
+      return `<button class="project-item ${selected ? 'active' : ''}" data-project-id="${esc(p.id)}"><span class="project-folder">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-meta">${open}</span></button>`;
+    }).join('');
+  }
+
+  function renderDashboard() {
+    const projects = state.projects;
+    const tasks = projects.flatMap(p => p.tasks);
+    const articles = projects.flatMap(p => p.articles);
+    const research = projects.flatMap(p => p.research);
+    const audits = projects.flatMap(p => p.audits);
+    const strategies = projects.flatMap(p => p.strategies);
+    const done = tasks.filter(t => t.done).length;
+    $('dashboardSummary').innerHTML = `
+      <div class="summary-card"><span class="summary-icon purple">▦</span><div><strong>${projects.length}</strong><small>Projects</small></div></div>
+      <div class="summary-card"><span class="summary-icon blue">☑</span><div><strong>${tasks.filter(t => !t.done).length}</strong><small>Open tasks</small></div></div>
+      <div class="summary-card"><span class="summary-icon green">✓</span><div><strong>${done}</strong><small>Completed</small></div></div>
+      <div class="summary-card"><span class="summary-icon orange">▤</span><div><strong>${articles.length}</strong><small>Articles</small></div></div>
+      <div class="summary-card"><span class="summary-icon blue">⌕</span><div><strong>${research.length}</strong><small>Research</small></div></div>
+      <div class="summary-card"><span class="summary-icon red">!</span><div><strong>${audits.filter(a => a.status !== 'resolved').length}</strong><small>Open audit issues</small></div></div>
+      <div class="summary-card"><span class="summary-icon violet">✦</span><div><strong>${strategies.length}</strong><small>Strategies</small></div></div>`;
+    renderProjectCards();
+  }
+
+  function renderProjectCards() {
+    const query = ($('projectSearch').value || '').trim().toLowerCase();
+    const matches = state.projects.filter(p => `${p.name} ${p.description || ''}`.toLowerCase().includes(query));
+    $('projectBrowserCount').textContent = `${matches.length} ${matches.length === 1 ? 'project' : 'projects'}`;
+    $('dashboardEmpty').classList.toggle('hidden', matches.length > 0);
+    $('projectGrid').innerHTML = matches.map(p => {
+      const originalIndex = state.projects.findIndex(x => x.id === p.id);
+      const totalTasks = p.tasks.length;
+      const doneTasks = p.tasks.filter(t => t.done).length;
+      const progress = totalTasks ? Math.round(doneTasks / totalTasks * 100) : 0;
+      const openTasks = totalTasks - doneTasks;
+      const theme = originalIndex % 5;
+      return `<article class="project-card theme-${theme}" data-open-project="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
+        <div class="project-card-top"><div class="project-card-mark">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</div><span class="project-card-arrow">↗</span></div>
+        <div class="project-card-main"><h3>${esc(p.name)}</h3><p>${esc(p.description || 'A place for your tasks, articles, research, audits, and strategy.')}</p></div>
+        <div class="project-card-metrics"><span><b>${openTasks}</b> open tasks</span><span><b>${p.articles.length}</b> articles</span><span><b>${p.research.length}</b> research</span><span><b>${p.audits.length}</b> audit</span><span><b>${p.strategies.length}</b> strategies</span></div>
+        <div class="project-progress"><div class="project-progress-label"><span>Task progress</span><b>${progress}%</b></div><div class="progress-track"><i style="width:${progress}%"></i></div></div>
+        <div class="project-card-footer"><span>Open workspace</span><span>${doneTasks} of ${totalTasks} tasks done</span></div>
+      </article>`;
+    }).join('');
+  }
+
+  function renderTasks(project) {
+    const todo = project.tasks.filter(t => !t.done).sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    const done = project.tasks.filter(t => t.done).sort((a,b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+    $('todoCount').textContent = todo.length;
+    $('doneCountPill').textContent = done.length;
+    $('todoEmpty').classList.toggle('hidden', todo.length > 0);
+    $('doneEmpty').classList.toggle('hidden', done.length > 0);
+    $('todoList').innerHTML = todo.map(t => taskCard(t, false)).join('');
+    $('doneList').innerHTML = done.map(t => taskCard(t, true)).join('');
+  }
+  function taskCard(task, completed) {
+    const overdue = task.dueDate && !completed && task.dueDate < todayISO();
+    const priority = ['low','medium','high'].includes(task.priority) ? task.priority : 'medium';
+    return `<article class="task-card ${completed ? 'completed' : ''}" data-task-id="${esc(task.id)}" draggable="true" title="Drag to move between sections">
+      <span class="drag-handle" aria-hidden="true" title="Drag task">⠿</span>
+      <button class="task-check" data-action="toggle-task" data-id="${esc(task.id)}" aria-label="${completed ? 'Reopen task' : 'Mark task complete'}">${completed ? '✓' : ''}</button>
+      <div class="task-main"><div class="task-title-row"><div class="task-title">${esc(task.title)}</div><div class="task-actions"><button class="mini-action" data-action="edit-task" data-id="${esc(task.id)}" title="Edit">✎</button><button class="mini-action delete" data-action="delete-task" data-id="${esc(task.id)}" title="Delete">×</button></div></div>
+      ${task.description ? `<div class="task-description">${esc(task.description)}</div>` : ''}
+      <div class="task-meta"><span class="priority ${priority}">${priority[0].toUpperCase()+priority.slice(1)} priority</span>${task.dueDate ? `<span class="task-due ${overdue ? 'overdue' : ''}">${overdue ? 'Overdue · ' : 'Due · '}${esc(formatDate(task.dueDate))}</span>` : ''}</div>
+      </div></article>`;
+  }
+
+  function renderArticles(project) {
+    $('articleBoard').innerHTML = ARTICLE_STAGES.map(stage => {
+      const articles = project.articles.filter(a => a.status === stage.id).sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      return `<section class="article-column stage-${stage.id}" data-article-drop="${stage.id}">
+        <div class="article-col-head"><div><div class="article-col-name"><span class="column-dot" style="background:${stage.color}"></span>${esc(stage.label)}</div><small>${esc(stage.hint)}</small></div><span class="article-col-count">${articles.length}</span></div>
+        <div class="article-cards">${articles.length ? articles.map(articleCard).join('') : `<div class="article-empty">No articles here yet</div>`}</div>
+      </section>`;
+    }).join('');
+  }
+  function articleCard(article) {
+    const url = safeHttpUrl(article.url);
+    return `<article class="article-card" data-article-id="${esc(article.id)}" draggable="true" tabindex="0" role="button" aria-label="Edit ${esc(article.title)}" title="Drag to move between sections">
+      <div class="article-card-top"><span class="drag-handle" aria-hidden="true">⠿</span><div class="article-card-title">${esc(article.title)}</div><button class="mini-action" data-action="edit-article" data-id="${esc(article.id)}" title="Edit article">✎</button></div>
+      ${article.notes ? `<div class="article-card-note">${esc(article.notes)}</div>` : ''}
+      <div class="article-card-foot"><span>${article.updatedAt ? `Updated ${esc(formatDate(article.updatedAt.slice(0,10)))}` : ''}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="article-link">Open URL ↗</a>` : ''}</div>
+    </article>`;
+  }
+
+  function fileExtension(name) {
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    return ext === name ? 'FILE' : ext.slice(0,6).toUpperCase();
+  }
+  function renderResearch(project) {
+    const query = ($('researchSearch').value || '').trim().toLowerCase();
+    const entries = project.research.filter(r => `${r.title || ''} ${r.url || ''} ${r.notes || ''} ${(r.attachments || []).map(a => a.name).join(' ')}`.toLowerCase().includes(query));
+    $('researchGrid').innerHTML = entries.map(entry => libraryCard(entry, 'research')).join('');
+    const isEmpty = entries.length === 0;
+    $('researchEmpty').classList.toggle('hidden', !isEmpty);
+    if (isEmpty) {
+      $('researchEmptyTitle').textContent = project.research.length ? 'No matching research entries' : 'Your research library is empty';
+      $('researchEmptyText').textContent = project.research.length ? 'Try a different search term.' : 'Save your first competitor link, note, or file here.';
+    }
+  }
+
+  function libraryCard(entry, type) {
+    const url = safeHttpUrl(entry.url);
+    const files = (entry.attachments || []).map(file => `<button type="button" class="file-chip" data-download-file="${esc(file.id)}" title="Download ${esc(file.name)}"><span class="file-ext">${esc(fileExtension(file.name))}</span><span>${esc(file.name)}</span><b>↓</b></button>`).join('');
+    const date = entry.updatedAt ? `Updated ${esc(formatDate(entry.updatedAt.slice(0,10)))}` : 'Saved entry';
+    const category = entry.category ? `<span class="library-tag">${esc(entry.category)}</span>` : '';
+    return `<article class="research-card library-card ${type}-card">
+      <div class="research-card-header"><span class="research-card-icon">${type === 'audit' ? '!' : type === 'strategy' ? '✦' : '⌕'}</span><div class="research-card-heading"><h3>${esc(entry.title)}</h3><small>${date}</small></div><button class="mini-action research-edit" data-action="edit-${type}" data-id="${esc(entry.id)}" title="Edit entry">✎</button></div>
+      <div class="library-tags">${category}${entry.severity ? `<span class="severity-tag severity-${esc(entry.severity)}">${esc(entry.severity)} severity</span>` : ''}${entry.status ? `<span class="status-tag status-${esc(entry.status)}">${esc(entry.status.replace('-', ' '))}</span>` : ''}</div>
+      ${entry.notes ? `<p class="research-note">${esc(entry.notes)}</p>` : '<p class="research-note muted-note">No notes added.</p>'}
+      ${url ? `<a class="research-url" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><span>↗</span>${esc(entry.url)}</a>` : ''}
+      ${files ? `<div class="research-files">${files}</div>` : ''}
+      <div class="research-card-footer"><span>${(entry.attachments || []).length} ${(entry.attachments || []).length === 1 ? 'file' : 'files'}</span><div class="library-card-actions"><button data-action="edit-${type}" data-id="${esc(entry.id)}" class="text-edit">Edit</button><button data-action="delete-${type}" data-id="${esc(entry.id)}" class="text-delete">Delete</button></div></div>
+    </article>`;
+  }
+
+  function renderAudits(project) {
+    const query = ($('auditSearch').value || '').trim().toLowerCase();
+    const filter = $('auditFilter').value || 'all';
+    const entries = project.audits.filter(a => {
+      const matches = `${a.title || ''} ${a.url || ''} ${a.notes || ''} ${a.type || ''} ${a.severity || ''} ${(a.attachments || []).map(f => f.name).join(' ')}`.toLowerCase().includes(query);
+      return matches && (filter === 'all' || a.status === filter);
+    });
+    $('auditGrid').innerHTML = entries.map(entry => libraryCard(entry, 'audit')).join('');
+    const isEmpty = entries.length === 0;
+    $('auditEmpty').classList.toggle('hidden', !isEmpty);
+    $('auditEmptyTitle').textContent = project.audits.length ? 'No matching audit issues' : 'No issues recorded yet';
+    $('auditEmptyText').textContent = project.audits.length ? 'Try another search or status filter.' : 'Add a bug, error, SEO issue, broken link, or other project problem.';
+    $('auditOpenCount').textContent = project.audits.filter(a => a.status !== 'resolved').length;
+    $('auditResolvedCount').textContent = project.audits.filter(a => a.status === 'resolved').length;
+  }
+
+  function renderStrategies(project) {
+    const query = ($('strategySearch').value || '').trim().toLowerCase();
+    const entries = project.strategies.filter(st => `${st.title || ''} ${st.url || ''} ${st.notes || ''} ${st.category || ''} ${st.status || ''} ${(st.attachments || []).map(f => f.name).join(' ')}`.toLowerCase().includes(query));
+    $('strategyGrid').innerHTML = entries.map(entry => libraryCard(entry, 'strategy')).join('');
+    const isEmpty = entries.length === 0;
+    $('strategyEmpty').classList.toggle('hidden', !isEmpty);
+    $('strategyEmptyTitle').textContent = project.strategies.length ? 'No matching strategies' : 'Your strategy library is empty';
+    $('strategyEmptyText').textContent = project.strategies.length ? 'Try a different search term.' : 'Save a plan, decision, idea, or long-term direction for this project.';
+  }
+
+  function openModal(mode, id = null) {
+    modalMode = mode;
+    editingId = id;
+    const project = activeProject();
+    let record = null;
+    if (id && project) {
+      if (mode === 'editProject') record = project;
+      else if (mode.includes('Task')) record = project.tasks.find(t => t.id === id);
+      else if (mode.includes('Article')) record = project.articles.find(a => a.id === id);
+      else if (mode.includes('Research')) record = project.research.find(r => r.id === id);
+      else if (mode.includes('Audit')) record = project.audits.find(a => a.id === id);
+      else if (mode.includes('Strategy')) record = project.strategies.find(st => st.id === id);
+    }
+    const fields = $('modalFields');
+    let title = '', eyebrow = 'WORKSPACE', submit = 'Save', deleteLabel = 'Delete';
+
+    if (mode === 'project' || mode === 'editProject') {
+      title = mode === 'project' ? 'Create a project' : 'Edit project';
+      submit = mode === 'project' ? 'Create project' : 'Save changes';
+      fields.innerHTML = `<div class="form-field"><label for="fieldName">Project name *</label><input id="fieldName" name="name" maxlength="70" required placeholder="e.g. Yarnzy Website" value="${esc(record?.name || '')}"></div><div class="form-field"><label for="fieldDescription">Description <span class="optional">(optional)</span></label><textarea id="fieldDescription" name="description" maxlength="300" placeholder="What is this project about?">${esc(record?.description || '')}</textarea></div>`;
+    } else if (mode === 'task' || mode === 'editTask') {
+      title = mode === 'task' ? 'Add a task' : 'Edit task';
+      submit = mode === 'task' ? 'Add task' : 'Save changes'; eyebrow = 'TASK MANAGER'; deleteLabel = 'Delete task';
+      fields.innerHTML = `<div class="form-field"><label for="fieldTitle">Task name *</label><input id="fieldTitle" name="title" maxlength="140" required placeholder="What needs to be done?" value="${esc(record?.title || '')}"></div><div class="form-field"><label for="fieldTaskDescription">Details <span class="optional">(optional)</span></label><textarea id="fieldTaskDescription" name="description" maxlength="1000" placeholder="Add a short note or instructions...">${esc(record?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="fieldPriority">Priority</label><select id="fieldPriority" name="priority"><option value="low" ${record?.priority === 'low' ? 'selected' : ''}>Low</option><option value="medium" ${!record || record.priority === 'medium' ? 'selected' : ''}>Medium</option><option value="high" ${record?.priority === 'high' ? 'selected' : ''}>High</option></select></div><div class="form-field"><label for="fieldDueDate">Due date</label><input id="fieldDueDate" type="date" name="dueDate" value="${esc(record?.dueDate || '')}"></div></div><div class="form-field"><label for="fieldTaskStatus">Section</label><select id="fieldTaskStatus" name="done"><option value="false" ${!record?.done ? 'selected' : ''}>To do</option><option value="true" ${record?.done ? 'selected' : ''}>Done</option></select></div>`;
+    } else if (mode === 'article' || mode === 'editArticle') {
+      title = mode === 'article' ? 'Add an article' : 'Edit article';
+      submit = mode === 'article' ? 'Add article' : 'Save changes'; eyebrow = 'ARTICLE WORKFLOW'; deleteLabel = 'Delete article';
+      fields.innerHTML = `<div class="form-field"><label for="fieldArticleTitle">Article title / topic *</label><input id="fieldArticleTitle" name="title" maxlength="180" required placeholder="Enter the article topic or title..." value="${esc(record?.title || '')}"></div><div class="form-grid"><div class="form-field"><label for="fieldArticleStatus">Section</label><select id="fieldArticleStatus" name="status">${ARTICLE_STAGES.map(s => `<option value="${s.id}" ${record?.status === s.id || (!record && s.id === 'topic') ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></div><div class="form-field"><label for="fieldArticleUrl">Article URL <span class="optional">(optional)</span></label><input id="fieldArticleUrl" name="url" type="url" placeholder="https://..." value="${esc(record?.url || '')}"></div></div><div class="form-field"><label for="fieldArticleNotes">Notes <span class="optional">(optional)</span></label><textarea id="fieldArticleNotes" name="notes" maxlength="1600" placeholder="Keywords, outline, image requirements, internal links, or next steps...">${esc(record?.notes || '')}</textarea></div>`;
+    } else if (mode === 'research' || mode === 'editResearch') {
+      title = mode === 'research' ? 'Add research entry' : 'Edit research entry';
+      submit = mode === 'research' ? 'Save entry' : 'Save changes'; eyebrow = 'RESEARCH LIBRARY'; deleteLabel = 'Delete entry';
+      const existingFiles = (record?.attachments || []).map(file => `<label class="existing-file"><input type="checkbox" name="keepAttachmentIds" value="${esc(file.id)}" checked><span class="file-ext">${esc(fileExtension(file.name))}</span><span class="existing-file-name">${esc(file.name)}</span><small>${formatBytes(file.size || 0)}</small></label>`).join('');
+      fields.innerHTML = `<div class="form-field"><label for="fieldResearchTitle">Title *</label><input id="fieldResearchTitle" name="title" maxlength="180" required placeholder="e.g. Competitor content gaps — December research" value="${esc(record?.title || '')}"></div><div class="form-field"><label for="fieldResearchUrl">URL / Reference link <span class="optional">(optional)</span></label><input id="fieldResearchUrl" name="url" type="url" placeholder="https://competitor.com/article or document link" value="${esc(record?.url || '')}"></div><div class="form-field"><label for="fieldResearchNotes">Text / Note <span class="optional">(optional)</span></label><textarea id="fieldResearchNotes" name="notes" maxlength="12000" class="research-textarea" placeholder="Save snippets, findings, competitor observations, instructions, or ideas...">${esc(record?.notes || '')}</textarea><small class="field-hint">Use this space for notes, research findings, summaries, and useful details.</small></div><div class="form-field"><label for="fieldAttachmentFiles">Attachments</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files are stored locally in this browser. Include them in your backup when exporting your workspace.</div>`;
+      setTimeout(() => updateSelectedFiles(), 0);
+    } else if (mode === 'audit' || mode === 'editAudit') {
+      title = mode === 'audit' ? 'Log an audit issue' : 'Edit audit issue';
+      submit = mode === 'audit' ? 'Save issue' : 'Save changes'; eyebrow = 'PROJECT AUDIT'; deleteLabel = 'Delete issue';
+      const existingFiles = attachmentChecklist(record?.attachments || []);
+      fields.innerHTML = `<div class="form-field"><label for="fieldAuditTitle">Issue / Error title *</label><input id="fieldAuditTitle" name="title" maxlength="180" required placeholder="e.g. Broken internal links on feature pages" value="${esc(record?.title || '')}"></div><div class="form-grid"><div class="form-field"><label for="fieldAuditType">Issue type</label><select id="fieldAuditType" name="type">${['SEO','Technical','Content','Design / UI','Performance','Other'].map(v => `<option ${record?.type === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="form-field"><label for="fieldAuditSeverity">Severity</label><select id="fieldAuditSeverity" name="severity">${['low','medium','high','critical'].map(v => `<option value="${v}" ${(!record && v === 'medium') || record?.severity === v ? 'selected' : ''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></div></div><div class="form-grid"><div class="form-field"><label for="fieldAuditStatus">Status</label><select id="fieldAuditStatus" name="status">${[['open','Open'],['investigating','Investigating'],['resolved','Resolved']].map(([v,l]) => `<option value="${v}" ${(!record && v === 'open') || record?.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="form-field"><label for="fieldAuditUrl">Affected URL <span class="optional">(optional)</span></label><input id="fieldAuditUrl" name="url" type="url" placeholder="https://..." value="${esc(record?.url || '')}"></div></div><div class="form-field"><label for="fieldAuditNotes">Issue details / Note <span class="optional">(optional)</span></label><textarea id="fieldAuditNotes" name="notes" maxlength="12000" class="research-textarea" placeholder="Describe the issue, expected result, steps to reproduce, suggested fix, or anything to remember...">${esc(record?.notes || '')}</textarea></div>${attachmentUploadFields(existingFiles)}`;
+      setTimeout(() => updateSelectedFiles(), 0);
+    } else if (mode === 'strategy' || mode === 'editStrategy') {
+      title = mode === 'strategy' ? 'Add a strategy' : 'Edit strategy';
+      submit = mode === 'strategy' ? 'Save strategy' : 'Save changes'; eyebrow = 'PROJECT STRATEGY'; deleteLabel = 'Delete strategy';
+      const existingFiles = attachmentChecklist(record?.attachments || []);
+      fields.innerHTML = `<div class="form-field"><label for="fieldStrategyTitle">Strategy title *</label><input id="fieldStrategyTitle" name="title" maxlength="180" required placeholder="e.g. Build topical authority around crochet tools" value="${esc(record?.title || '')}"></div><div class="form-grid"><div class="form-field"><label for="fieldStrategyCategory">Category</label><select id="fieldStrategyCategory" name="category">${['SEO','Content','Marketing','Product','Development','Operations','Other'].map(v => `<option ${(!record && v === 'Content') || record?.category === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="form-field"><label for="fieldStrategyStatus">Status</label><select id="fieldStrategyStatus" name="status">${[['idea','Idea'],['planned','Planned'],['in-progress','In Progress'],['implemented','Implemented']].map(([v,l]) => `<option value="${v}" ${(!record && v === 'idea') || record?.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="form-field"><label for="fieldStrategyUrl">Reference URL <span class="optional">(optional)</span></label><input id="fieldStrategyUrl" name="url" type="url" placeholder="https://..." value="${esc(record?.url || '')}"></div><div class="form-field"><label for="fieldStrategyNotes">Strategy / Plan / Notes <span class="optional">(optional)</span></label><textarea id="fieldStrategyNotes" name="notes" maxlength="20000" class="research-textarea strategy-textarea" placeholder="Write the strategy, goals, reasoning, steps, expected outcome, KPIs, or implementation notes...">${esc(record?.notes || '')}</textarea></div>${attachmentUploadFields(existingFiles)}`;
+      setTimeout(() => updateSelectedFiles(), 0);
+    }
+
+    $('modalEyebrow').textContent = eyebrow;
+    $('modalTitle').textContent = title;
+    $('modalSubmit').textContent = submit;
+    $('modalDelete').textContent = deleteLabel;
+    $('modalDelete').classList.toggle('hidden', !['editTask','editArticle','editResearch','editAudit','editStrategy'].includes(mode));
+    $('modalBackdrop').classList.remove('hidden');
+    setTimeout(() => fields.querySelector('input:not([type="checkbox"]):not([type="file"])')?.focus(), 50);
+  }
+  function closeModal() {
+    $('modalBackdrop').classList.add('hidden');
+    $('modalForm').reset();
+    $('modalFields').innerHTML = '';
+    modalMode = null;
+    editingId = null;
+  }
+  function attachmentChecklist(files) {
+    return (files || []).map(file => `<label class="existing-file"><input type="checkbox" name="keepAttachmentIds" value="${esc(file.id)}" checked><span class="file-ext">${esc(fileExtension(file.name))}</span><span class="existing-file-name">${esc(file.name)}</span><small>${formatBytes(file.size || 0)}</small></label>`).join('');
+  }
+  function attachmentUploadFields(existingFiles) {
+    return `<div class="form-field"><label for="fieldAttachmentFiles">Attachments / Evidence</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files stay in this browser. Include them in your OfficeFlow backup.</div>`;
+  }
+  function updateSelectedFiles() {
+    const input = $('fieldAttachmentFiles');
+    const target = $('selectedFiles');
+    if (!input || !target) return;
+    const files = Array.from(input.files || []);
+    target.innerHTML = files.length ? files.map(f => `<span class="selected-file-chip"><span class="file-ext">${esc(fileExtension(f.name))}</span>${esc(f.name)} <small>${formatBytes(f.size)}</small></span>`).join('') : '';
+  }
+
+  async function saveEntryAttachments(project, collectionName, isEdit, existingEntry, formData) {
+    const keepIds = formData.getAll('keepAttachmentIds');
+    const priorFiles = isEdit ? (existingEntry.attachments || []) : [];
+    const retained = priorFiles.filter(f => keepIds.includes(f.id));
+    const removed = priorFiles.filter(f => !keepIds.includes(f.id));
+    const pickedFiles = Array.from($('fieldAttachmentFiles')?.files || []);
+    if (pickedFiles.some(f => f.size > 50 * 1024 * 1024)) throw new Error('Each attachment must be smaller than 50 MB.');
+    const attachments = [...retained];
+    for (const file of pickedFiles) {
+      const id = makeId();
+      await storeAttachment({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file });
+      attachments.push({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size });
+    }
+    for (const file of removed) await removeAttachment(file.id);
+    return attachments;
+  }
+
+  async function submitModal(event) {
+    event.preventDefault();
+    const project = activeProject();
+    const formData = new FormData(event.currentTarget);
+    const value = Object.fromEntries(formData.entries());
+    if (modalMode === 'project') {
+      const p = { id: makeId(), name: value.name.trim(), description: (value.description || '').trim(), tasks: [], articles: [], research: [], audits: [], strategies: [], createdAt: new Date().toISOString() };
+      state.projects.push(p); state.activeProjectId = p.id; viewMode = 'project'; activeTab = 'tasks';
+      saveState(); closeModal(); render(); showToast('Project created. Let’s get to work!'); return;
+    }
+    if (modalMode === 'editProject' && project) {
+      project.name = value.name.trim(); project.description = (value.description || '').trim();
+      saveState(); closeModal(); render(); showToast('Project details updated.'); return;
+    }
+    if (!project) return;
+
+    if (modalMode === 'task' || modalMode === 'editTask') {
+      const isEdit = modalMode === 'editTask';
+      const task = isEdit ? project.tasks.find(t => t.id === editingId) : null;
+      const done = value.done === 'true' ? true : isEdit ? !!task?.done : false;
+      const data = { title: value.title.trim(), description: (value.description || '').trim(), priority: ['low','medium','high'].includes(value.priority) ? value.priority : 'medium', dueDate: value.dueDate || '', done, updatedAt: new Date().toISOString() };
+      if (!data.title) return;
+      if (task) {
+        const changedToDone = !task.done && done;
+        Object.assign(task, data, { completedAt: done ? (task.completedAt || new Date().toISOString()) : null });
+      } else project.tasks.unshift({ id: makeId(), ...data, createdAt: new Date().toISOString(), completedAt: done ? new Date().toISOString() : null });
+      saveState(); closeModal(); render(); showToast(isEdit ? 'Task updated.' : 'Task added.'); return;
+    }
+
+    if (modalMode === 'article' || modalMode === 'editArticle') {
+      const isEdit = modalMode === 'editArticle';
+      const article = isEdit ? project.articles.find(a => a.id === editingId) : null;
+      const url = (value.url || '').trim();
+      if (url && !safeHttpUrl(url)) { showToast('Please enter a valid http or https URL.'); $('fieldArticleUrl').focus(); return; }
+      const data = { title: value.title.trim(), status: ARTICLE_STAGES.some(s => s.id === value.status) ? value.status : 'topic', url, notes: (value.notes || '').trim(), updatedAt: new Date().toISOString() };
+      if (!data.title) return;
+      if (article) Object.assign(article, data); else project.articles.unshift({ id: makeId(), ...data, createdAt: new Date().toISOString() });
+      saveState(); closeModal(); render(); showToast(isEdit ? 'Article updated.' : 'Article added to Topic.'); return;
+    }
+
+    if (modalMode === 'research' || modalMode === 'editResearch' || modalMode === 'audit' || modalMode === 'editAudit' || modalMode === 'strategy' || modalMode === 'editStrategy') {
+      const type = modalMode.toLowerCase().includes('research') ? 'research' : modalMode.toLowerCase().includes('audit') ? 'audit' : 'strategy';
+      const isEdit = modalMode.startsWith('edit');
+      const collectionName = type === 'research' ? 'research' : type === 'audit' ? 'audits' : 'strategies';
+      const entry = isEdit ? project[collectionName].find(item => item.id === editingId) : null;
+      const url = (value.url || '').trim();
+      if (url && !safeHttpUrl(url)) { showToast('Please enter a valid http or https URL.'); $('field' + (type === 'research' ? 'Research' : type === 'audit' ? 'Audit' : 'Strategy') + 'Url').focus(); return; }
+      if (!value.title.trim()) return;
+      let attachments;
+      try {
+        attachments = await saveEntryAttachments(project, collectionName, isEdit, entry, formData);
+      } catch (error) {
+        console.error(error); showToast(error.message || 'Could not store attachments. Try using the Start OfficeFlow launcher.'); return;
+      }
+      const base = { title: value.title.trim(), url, notes: (value.notes || '').trim(), attachments, updatedAt: new Date().toISOString() };
+      let data = base;
+      if (type === 'audit') data = { ...base, type: value.type || 'Other', severity: ['low','medium','high','critical'].includes(value.severity) ? value.severity : 'medium', status: ['open','investigating','resolved'].includes(value.status) ? value.status : 'open' };
+      if (type === 'strategy') data = { ...base, category: value.category || 'Other', status: ['idea','planned','in-progress','implemented'].includes(value.status) ? value.status : 'idea' };
+      if (entry) Object.assign(entry, data);
+      else project[collectionName].unshift({ id: makeId(), ...data, createdAt: new Date().toISOString() });
+      saveState(); closeModal(); render();
+      const label = type === 'research' ? 'Research entry' : type === 'audit' ? 'Audit issue' : 'Strategy';
+      showToast(`${label} ${isEdit ? 'updated' : 'saved'}.`); return;
+    }
+  }
+
+  function toggleTask(id) {
+    const project = activeProject(); if (!project) return;
+    const task = project.tasks.find(t => t.id === id); if (!task) return;
+    task.done = !task.done;
+    task.completedAt = task.done ? new Date().toISOString() : null;
+    task.updatedAt = new Date().toISOString();
+    saveState(); render(); showToast(task.done ? 'Task moved to Done.' : 'Task moved back to To do.');
+  }
+  function moveTask(id, destination) {
+    const project = activeProject(); if (!project || !['todo','done'].includes(destination)) return;
+    const task = project.tasks.find(t => t.id === id); if (!task || task.done === (destination === 'done')) return;
+    task.done = destination === 'done';
+    task.completedAt = task.done ? new Date().toISOString() : null;
+    task.updatedAt = new Date().toISOString();
+    saveState(); render(); showToast(task.done ? 'Task moved to Done.' : 'Task moved to To do.');
+  }
+  function moveArticle(id, destination) {
+    const project = activeProject(); if (!project || !ARTICLE_STAGES.some(s => s.id === destination)) return;
+    const article = project.articles.find(a => a.id === id); if (!article || article.status === destination) return;
+    article.status = destination; article.updatedAt = new Date().toISOString();
+    saveState(); render(); showToast(`Article moved to ${ARTICLE_STAGES.find(s => s.id === destination).label}.`);
+  }
+  function deleteTask(id) {
+    const project = activeProject(); if (!project) return;
+    const task = project.tasks.find(t => t.id === id); if (!task) return;
+    if (!confirm(`Delete “${task.title}”? This cannot be undone.`)) return;
+    project.tasks = project.tasks.filter(t => t.id !== id); saveState(); closeModal(); render(); showToast('Task deleted.');
+  }
+  function deleteArticle(id) {
+    const project = activeProject(); if (!project) return;
+    const article = project.articles.find(a => a.id === id); if (!article) return;
+    if (!confirm(`Delete “${article.title}”? This cannot be undone.`)) return;
+    project.articles = project.articles.filter(a => a.id !== id); saveState(); closeModal(); render(); showToast('Article deleted.');
+  }
+  async function deleteLibraryEntry(collectionName, id, label) {
+    const project = activeProject(); if (!project) return;
+    const entry = project[collectionName].find(item => item.id === id); if (!entry) return;
+    if (!confirm(`Delete “${entry.title}” and its attached files? This cannot be undone.`)) return;
+    project[collectionName] = project[collectionName].filter(item => item.id !== id);
+    for (const file of (entry.attachments || [])) await removeAttachment(file.id);
+    saveState(); closeModal(); render(); showToast(`${label} deleted.`);
+  }
+  function deleteResearch(id) { return deleteLibraryEntry('research', id, 'Research entry'); }
+  function deleteAudit(id) { return deleteLibraryEntry('audits', id, 'Audit issue'); }
+  function deleteStrategy(id) { return deleteLibraryEntry('strategies', id, 'Strategy'); }
+  async function deleteProject() {
+    const project = activeProject(); if (!project) return;
+    if (!confirm(`Delete project “${project.name}” and all its tasks, articles, research, audit issues, strategies, and attached files? This cannot be undone. Export a backup first if you may need it.`)) return;
+    for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) for (const file of (entry.attachments || [])) await removeAttachment(file.id);
+    state.projects = state.projects.filter(p => p.id !== project.id);
+    state.activeProjectId = state.projects[0]?.id || null;
+    viewMode = 'dashboard'; activeTab = 'tasks'; saveState(); render(); showToast('Project deleted.');
+  }
+
+  // Files are stored in IndexedDB so large PDF, Word, and Excel attachments do not fill localStorage.
+  function openAttachmentDB() {
+    if (attachmentDbPromise) return attachmentDbPromise;
+    attachmentDbPromise = new Promise((resolve, reject) => {
+      if (!('indexedDB' in window)) { reject(new Error('IndexedDB is unavailable')); return; }
+      const request = indexedDB.open(DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE, { keyPath: 'id' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('Could not open attachment database'));
+    });
+    return attachmentDbPromise;
+  }
+  async function storeAttachment(record) {
+    const db = await openAttachmentDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).put(record);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error || new Error('File could not be stored'));
+      tx.onabort = () => reject(tx.error || new Error('File storage was aborted'));
+    });
+  }
+  async function getAttachment(id) {
+    const db = await openAttachmentDB();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(id);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  async function removeAttachment(id) {
+    try {
+      const db = await openAttachmentDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (error) { console.warn('Could not remove attachment:', error); }
+  }
+  async function downloadAttachment(id) {
+    try {
+      const file = await getAttachment(id);
+      if (!file || !file.blob) { showToast('This file is not in the browser storage. Import the backup that contains it.'); return; }
+      const url = URL.createObjectURL(file.blob);
+      const a = document.createElement('a'); a.href = url; a.download = file.name || 'attachment';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error(error); showToast('Could not open this attachment.');
+    }
+  }
+  function formatBytes(bytes) {
+    if (!bytes) return '0 KB';
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+  function dataUrlToBlob(dataUrl) {
+    const [header, data] = String(dataUrl).split(',');
+    const mime = (header.match(/data:([^;]+)/) || [,'application/octet-stream'])[1];
+    const binary = atob(data || '');
+    const bytes = new Uint8Array(binary.length);
+    for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  async function exportBackup() {
+    const payload = { ...state, exportedAt: new Date().toISOString(), app: 'OfficeFlow', attachmentData: [] };
+    let fileCount = 0;
+    try {
+      for (const project of state.projects) {
+        for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) {
+          for (const meta of (entry.attachments || [])) {
+            const stored = await getAttachment(meta.id);
+            if (stored?.blob) {
+              payload.attachmentData.push({ id: meta.id, name: meta.name, type: meta.type, size: meta.size, dataUrl: await blobToDataUrl(stored.blob) });
+              fileCount++;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error(error); showToast('Backup could not include attachments. Try again using the local launcher.'); return;
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `officeflow-backup-${todayISO()}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Backup downloaded with ${fileCount} attached ${fileCount === 1 ? 'file' : 'files'}.`);
+  }
+  async function importBackup(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const incoming = JSON.parse(reader.result);
+        if (!incoming || !Array.isArray(incoming.projects)) throw new Error('Invalid backup format');
+        const projects = incoming.projects.map(raw => {
+          const p = normaliseProject({ ...raw });
+          return {
+            id: String(p.id || makeId()), name: String(p.name || 'Untitled project'), description: String(p.description || ''), createdAt: p.createdAt || new Date().toISOString(),
+            tasks: Array.isArray(p.tasks) ? p.tasks.map(t => ({ id: String(t.id || makeId()), title: String(t.title || 'Untitled task'), description: String(t.description || ''), priority: ['low','medium','high'].includes(t.priority) ? t.priority : 'medium', dueDate: String(t.dueDate || ''), done: !!t.done, createdAt: t.createdAt || new Date().toISOString(), updatedAt: t.updatedAt || '', completedAt: t.completedAt || null })) : [],
+            articles: Array.isArray(p.articles) ? p.articles.map(a => ({ id: String(a.id || makeId()), title: String(a.title || 'Untitled article'), status: ARTICLE_STAGES.some(s => s.id === a.status) ? a.status : 'topic', url: String(a.url || ''), notes: String(a.notes || ''), previousWorkflowStage: a.previousWorkflowStage || '', createdAt: a.createdAt || new Date().toISOString(), updatedAt: a.updatedAt || '' })) : [],
+            research: Array.isArray(p.research) ? p.research.map(r => ({ id: String(r.id || makeId()), title: String(r.title || 'Untitled research'), url: String(r.url || ''), notes: String(r.notes || ''), attachments: Array.isArray(r.attachments) ? r.attachments : [], createdAt: r.createdAt || new Date().toISOString(), updatedAt: r.updatedAt || '' })) : [],
+            audits: Array.isArray(p.audits) ? p.audits.map(a => ({ id: String(a.id || makeId()), title: String(a.title || 'Untitled issue'), type: String(a.type || 'Other'), severity: ['low','medium','high','critical'].includes(a.severity) ? a.severity : 'medium', status: ['open','investigating','resolved'].includes(a.status) ? a.status : 'open', url: String(a.url || ''), notes: String(a.notes || ''), attachments: Array.isArray(a.attachments) ? a.attachments : [], createdAt: a.createdAt || new Date().toISOString(), updatedAt: a.updatedAt || '' })) : [],
+            strategies: Array.isArray(p.strategies) ? p.strategies.map(st => ({ id: String(st.id || makeId()), title: String(st.title || 'Untitled strategy'), category: String(st.category || 'Other'), status: ['idea','planned','in-progress','implemented'].includes(st.status) ? st.status : 'idea', url: String(st.url || ''), notes: String(st.notes || ''), attachments: Array.isArray(st.attachments) ? st.attachments : [], createdAt: st.createdAt || new Date().toISOString(), updatedAt: st.updatedAt || '' })) : []
+          };
+        });
+        if (!confirm(`Import ${projects.length} project(s)? This will replace the workspace currently saved in this browser.`)) return;
+        if (Array.isArray(incoming.attachmentData)) {
+          for (const item of incoming.attachmentData) {
+            if (item?.id && item?.dataUrl) {
+              const blob = dataUrlToBlob(item.dataUrl);
+              await storeAttachment({ id: item.id, name: item.name || 'attachment', type: item.type || blob.type, size: item.size || blob.size, blob });
+            }
+          }
+        }
+        state = { version: 3, projects, activeProjectId: projects.some(p => p.id === incoming.activeProjectId) ? incoming.activeProjectId : (projects[0]?.id || null) };
+        viewMode = 'dashboard'; activeTab = 'tasks'; saveState(); render(); showToast('Backup imported successfully.');
+      } catch (error) {
+        console.error(error); showToast('That file is not a valid OfficeFlow backup.');
+      } finally { $('importFileInput').value = ''; }
+    };
+    reader.onerror = () => showToast('Could not read that file.');
+    reader.readAsText(file);
+  }
+
+  // Project navigation and dashboard.
+  $('projectList').addEventListener('click', event => {
+    const button = event.target.closest('[data-project-id]'); if (!button) return;
+    openProject(button.dataset.projectId);
+  });
+  $('projectGrid').addEventListener('click', event => {
+    const card = event.target.closest('[data-open-project]'); if (card) openProject(card.dataset.openProject);
+  });
+  $('projectGrid').addEventListener('keydown', event => {
+    const card = event.target.closest('[data-open-project]');
+    if (card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openProject(card.dataset.openProject); }
+  });
+  $('projectSearch').addEventListener('input', renderProjectCards);
+  $('allProjectsBtn').addEventListener('click', goHome);
+  $('breadcrumbHome').addEventListener('click', goHome);
+  $('newProjectBtn').addEventListener('click', () => openModal('project'));
+  $('welcomeCreateBtn').addEventListener('click', () => openModal('project'));
+  $('dashboardCreateBtn').addEventListener('click', () => openModal('project'));
+  $('editProjectBtn').addEventListener('click', () => openModal('editProject'));
+  $('deleteProjectBtn').addEventListener('click', deleteProject);
+
+  // Project tabs.
+  $('addTaskBtn').addEventListener('click', () => openModal('task'));
+  $('addArticleBtn').addEventListener('click', () => openModal('article'));
+  $('addResearchBtn').addEventListener('click', () => openModal('research'));
+  $('addAuditBtn').addEventListener('click', () => openModal('audit'));
+  $('addStrategyBtn').addEventListener('click', () => openModal('strategy'));
+  document.querySelectorAll('.workspace-tab').forEach(btn => btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); }));
+
+  // Task board interactions.
+  $('tasksPanel').addEventListener('click', event => {
+    const button = event.target.closest('[data-action]'); if (!button) return;
+    const { action, id } = button.dataset;
+    if (action === 'toggle-task') toggleTask(id);
+    if (action === 'edit-task') openModal('editTask', id);
+    if (action === 'delete-task') deleteTask(id);
+  });
+  $('tasksPanel').addEventListener('dragstart', event => {
+    const card = event.target.closest('[data-task-id]'); if (!card) return;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', card.dataset.taskId);
+    card.classList.add('is-dragging');
+  });
+  $('tasksPanel').addEventListener('dragend', event => {
+    event.target.closest('[data-task-id]')?.classList.remove('is-dragging');
+    document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+  });
+  $('tasksPanel').addEventListener('dragover', event => {
+    const zone = event.target.closest('[data-task-drop]'); if (!zone) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.task-column.drag-over').forEach(el => { if (el !== zone) el.classList.remove('drag-over'); });
+    zone.classList.add('drag-over');
+  });
+  $('tasksPanel').addEventListener('dragleave', event => {
+    const zone = event.target.closest('[data-task-drop]');
+    if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove('drag-over');
+  });
+  $('tasksPanel').addEventListener('drop', event => {
+    const zone = event.target.closest('[data-task-drop]'); if (!zone) return;
+    event.preventDefault(); zone.classList.remove('drag-over');
+    const id = event.dataTransfer.getData('text/plain'); if (id) moveTask(id, zone.dataset.taskDrop);
+  });
+
+  // Article board interactions.
+  $('articleBoard').addEventListener('click', event => {
+    const action = event.target.closest('[data-action="edit-article"]');
+    if (action) { openModal('editArticle', action.dataset.id); return; }
+    const card = event.target.closest('[data-article-id]');
+    if (card && !event.target.closest('a')) openModal('editArticle', card.dataset.articleId);
+  });
+  $('articleBoard').addEventListener('keydown', event => {
+    const card = event.target.closest('[data-article-id]');
+    if (card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openModal('editArticle', card.dataset.articleId); }
+  });
+  $('articleBoard').addEventListener('dragstart', event => {
+    const card = event.target.closest('[data-article-id]'); if (!card) return;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', card.dataset.articleId);
+    card.classList.add('is-dragging');
+  });
+  $('articleBoard').addEventListener('dragend', event => {
+    event.target.closest('[data-article-id]')?.classList.remove('is-dragging');
+    document.querySelectorAll('.article-column.drag-over').forEach(el => el.classList.remove('drag-over'));
+  });
+  $('articleBoard').addEventListener('dragover', event => {
+    const zone = event.target.closest('[data-article-drop]'); if (!zone) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.article-column.drag-over').forEach(el => { if (el !== zone) el.classList.remove('drag-over'); });
+    zone.classList.add('drag-over');
+  });
+  $('articleBoard').addEventListener('dragleave', event => {
+    const zone = event.target.closest('[data-article-drop]');
+    if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove('drag-over');
+  });
+  $('articleBoard').addEventListener('drop', event => {
+    const zone = event.target.closest('[data-article-drop]'); if (!zone) return;
+    event.preventDefault(); zone.classList.remove('drag-over');
+    const id = event.dataTransfer.getData('text/plain'); if (id) moveArticle(id, zone.dataset.articleDrop);
+  });
+
+  // Research library.
+  $('researchSearch').addEventListener('input', () => { const p = activeProject(); if (p && activeTab === 'research') renderResearch(p); });
+  function handleLibraryClick(event, collectionName, editMode, deleteFn) {
+    const file = event.target.closest('[data-download-file]');
+    if (file) { downloadAttachment(file.dataset.downloadFile); return; }
+    const action = event.target.closest('[data-action]'); if (!action) return;
+    if (action.dataset.action === `edit-${collectionName === 'audits' ? 'audit' : collectionName === 'strategies' ? 'strategy' : 'research'}`) openModal(editMode, action.dataset.id);
+    if (action.dataset.action === `delete-${collectionName === 'audits' ? 'audit' : collectionName === 'strategies' ? 'strategy' : 'research'}`) deleteFn(action.dataset.id);
+  }
+  $('researchGrid').addEventListener('click', event => handleLibraryClick(event, 'research', 'editResearch', deleteResearch));
+  $('auditGrid').addEventListener('click', event => handleLibraryClick(event, 'audits', 'editAudit', deleteAudit));
+  $('strategyGrid').addEventListener('click', event => handleLibraryClick(event, 'strategies', 'editStrategy', deleteStrategy));
+  $('auditGrid').addEventListener('change', event => {
+    const select = event.target.closest('[data-audit-status]');
+    if (!select) return;
+    const project = activeProject(); const entry = project?.audits.find(item => item.id === select.dataset.auditStatus);
+    if (entry) { entry.status = select.value; entry.updatedAt = new Date().toISOString(); saveState(); renderAudits(project); showToast('Audit status updated.'); }
+  });
+  $('auditSearch').addEventListener('input', () => { const p = activeProject(); if (p && activeTab === 'audit') renderAudits(p); });
+  $('auditFilter').addEventListener('change', () => { const p = activeProject(); if (p && activeTab === 'audit') renderAudits(p); });
+  $('strategySearch').addEventListener('input', () => { const p = activeProject(); if (p && activeTab === 'strategy') renderStrategies(p); });
+
+  // Modal, files, and backups.
+  $('modalForm').addEventListener('submit', submitModal);
+  $('modalFields').addEventListener('change', event => { if (event.target.id === 'fieldAttachmentFiles') updateSelectedFiles(); });
+  $('modalClose').addEventListener('click', closeModal);
+  $('modalCancel').addEventListener('click', closeModal);
+  $('modalDelete').addEventListener('click', () => {
+    if (!editingId) return;
+    if (modalMode === 'editTask') deleteTask(editingId);
+    if (modalMode === 'editArticle') deleteArticle(editingId);
+    if (modalMode === 'editResearch') deleteResearch(editingId);
+    if (modalMode === 'editAudit') deleteAudit(editingId);
+    if (modalMode === 'editStrategy') deleteStrategy(editingId);
+  });
+  $('modalBackdrop').addEventListener('click', event => { if (event.target === $('modalBackdrop')) closeModal(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
+  $('exportBtn').addEventListener('click', exportBackup);
+  $('topExportBtn').addEventListener('click', exportBackup);
+  $('importBtn').addEventListener('click', () => $('importFileInput').click());
+  $('importFileInput').addEventListener('change', event => importBackup(event.target.files?.[0]));
+  $('openSidebar').addEventListener('click', () => $('sidebar').classList.add('open'));
+  $('closeSidebar').addEventListener('click', () => $('sidebar').classList.remove('open'));
+
+  render();
 })();
