@@ -10,13 +10,15 @@
     { id: 'done', label: 'Done', color: '#55ad83', hint: 'Finished articles' }
   ];
   const $ = (id) => document.getElementById(id);
-  const makeId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const makeId = () => crypto.randomUUID();
   const todayISO = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   };
 
-  let state = loadState();
+  let state = blankState();
+  let busy = false;
+  const cloud = window.officeFlowCloud;
   let viewMode = 'dashboard';
   let activeTab = 'tasks';
   let modalMode = null;
@@ -27,14 +29,15 @@
   function blankState() { return { version: 3, activeProjectId: null, projects: [] }; }
   function normaliseProject(project) {
     const p = project && typeof project === 'object' ? project : {};
+    p.id=String(p.id||makeId()); p.name=String(p.name||'Untitled project'); p.description=String(p.description||'');
     if (!Array.isArray(p.tasks)) p.tasks = [];
     if (!Array.isArray(p.articles)) p.articles = [];
     // Migrate legacy Blog Tracker records into Articles without discarding the
     // original workflow label. Pending becomes Topic, Live becomes Done, and
     // intermediate production stages become Doing.
     if (Array.isArray(p.blogs) && p.blogs.length) {
-      const migratedIds = new Set(p.articles.map(item => item.id).filter(Boolean));
-      const oldArticles = p.blogs.filter(item => !item.id || !migratedIds.has(item.id)).map(item => {
+      const migratedIds = new Set(p.articles.filter(Boolean).map(item => item.id).filter(Boolean));
+      const oldArticles = p.blogs.filter(item => item && typeof item==='object' && (!item.id || !migratedIds.has(item.id))).map(item => {
         const oldStatus = String(item.status || 'pending').toLowerCase().replaceAll(' ', '-');
         const status = oldStatus === 'pending' ? 'topic' : oldStatus === 'live' ? 'done' : 'doing';
         return { ...item, status, previousWorkflowStage: item.previousWorkflowStage || oldStatus };
@@ -44,8 +47,18 @@
     if (!Array.isArray(p.research)) p.research = [];
     if (!Array.isArray(p.audits)) p.audits = [];
     if (!Array.isArray(p.strategies)) p.strategies = [];
+    for(const c of ['tasks','articles','research','audits','strategies']){
+      p[c] = p[c].filter(i=>i&&typeof i==='object').map(i=>{
+        i.id=String(i.id||makeId()); i.title=String(i.title||'Untitled'); i.description=String(i.description||'');
+        i.notes=String(i.notes||'');i.url=String(i.url||'');i.updatedAt=String(i.updatedAt||'');i.createdAt=String(i.createdAt||'');
+        if(Array.isArray(i.attachments)) i.attachments=i.attachments.filter(f=>f&&typeof f==='object'&&f.id).map(f=>({id:String(f.id),name:String(f.name||'attachment'),type:String(f.type||'application/octet-stream'),size:Math.max(0,Number(f.size)||0)}));
+        return i;
+      });
+    }
     p.tasks.forEach(t => { if (typeof t.done !== 'boolean') t.done = false; });
     p.articles.forEach(a => { if (!ARTICLE_STAGES.some(s => s.id === a.status)) a.status = 'topic'; });
+    p.audits.forEach(a => { a.type=String(a.type||'Other'); a.severity=['low','medium','high','critical'].includes(a.severity)?a.severity:'medium'; a.status=['open','investigating','resolved'].includes(a.status)?a.status:'open'; });
+    p.strategies.forEach(a => { a.category=String(a.category||'Other'); a.status=['idea','planned','in-progress','implemented'].includes(a.status)?a.status:'idea'; });
     p.research.forEach(r => { if (!Array.isArray(r.attachments)) r.attachments = []; });
     p.audits.forEach(a => { if (!Array.isArray(a.attachments)) a.attachments = []; });
     p.strategies.forEach(st => { if (!Array.isArray(st.attachments)) st.attachments = []; });
@@ -67,14 +80,7 @@
     }
   }
   function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      const status = document.querySelector('.save-status');
-      if (status) status.innerHTML = '<i></i> All changes saved';
-    } catch (error) {
-      showToast('Could not save. Browser storage may be full. Export a backup.');
-      console.error(error);
-    }
+    return cloud.save(state);
   }
   function activeProject() { return state.projects.find(p => p.id === state.activeProjectId) || null; }
   function esc(value) {
@@ -105,7 +111,6 @@
     state.activeProjectId = id;
     viewMode = 'project';
     activeTab = 'tasks';
-    saveState();
     render();
     $('sidebar').classList.remove('open');
   }
@@ -324,6 +329,7 @@
   }
 
   function openModal(mode, id = null) {
+    if (busy || !cloud.user) return;
     modalMode = mode;
     editingId = id;
     const project = activeProject();
@@ -355,7 +361,7 @@
       title = mode === 'research' ? 'Add research entry' : 'Edit research entry';
       submit = mode === 'research' ? 'Save entry' : 'Save changes'; eyebrow = 'RESEARCH LIBRARY'; deleteLabel = 'Delete entry';
       const existingFiles = (record?.attachments || []).map(file => `<label class="existing-file"><input type="checkbox" name="keepAttachmentIds" value="${esc(file.id)}" checked><span class="file-ext">${esc(fileExtension(file.name))}</span><span class="existing-file-name">${esc(file.name)}</span><small>${formatBytes(file.size || 0)}</small></label>`).join('');
-      fields.innerHTML = `<div class="form-field"><label for="fieldResearchTitle">Title *</label><input id="fieldResearchTitle" name="title" maxlength="180" required placeholder="e.g. Competitor content gaps — December research" value="${esc(record?.title || '')}"></div><div class="form-field"><label for="fieldResearchUrl">URL / Reference link <span class="optional">(optional)</span></label><input id="fieldResearchUrl" name="url" type="url" placeholder="https://competitor.com/article or document link" value="${esc(record?.url || '')}"></div><div class="form-field"><label for="fieldResearchNotes">Text / Note <span class="optional">(optional)</span></label><textarea id="fieldResearchNotes" name="notes" maxlength="12000" class="research-textarea" placeholder="Save snippets, findings, competitor observations, instructions, or ideas...">${esc(record?.notes || '')}</textarea><small class="field-hint">Use this space for notes, research findings, summaries, and useful details.</small></div><div class="form-field"><label for="fieldAttachmentFiles">Attachments</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files are stored locally in this browser. Include them in your backup when exporting your workspace.</div>`;
+      fields.innerHTML = `<div class="form-field"><label for="fieldResearchTitle">Title *</label><input id="fieldResearchTitle" name="title" maxlength="180" required placeholder="e.g. Competitor content gaps — December research" value="${esc(record?.title || '')}"></div><div class="form-field"><label for="fieldResearchUrl">URL / Reference link <span class="optional">(optional)</span></label><input id="fieldResearchUrl" name="url" type="url" placeholder="https://competitor.com/article or document link" value="${esc(record?.url || '')}"></div><div class="form-field"><label for="fieldResearchNotes">Text / Note <span class="optional">(optional)</span></label><textarea id="fieldResearchNotes" name="notes" maxlength="12000" class="research-textarea" placeholder="Save snippets, findings, competitor observations, instructions, or ideas...">${esc(record?.notes || '')}</textarea><small class="field-hint">Use this space for notes, research findings, summaries, and useful details.</small></div><div class="form-field"><label for="fieldAttachmentFiles">Attachments</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files are stored in your private cloud account. Include them in your backup when exporting your workspace.</div>`;
       setTimeout(() => updateSelectedFiles(), 0);
     } else if (mode === 'audit' || mode === 'editAudit') {
       title = mode === 'audit' ? 'Log an audit issue' : 'Edit audit issue';
@@ -390,7 +396,7 @@
     return (files || []).map(file => `<label class="existing-file"><input type="checkbox" name="keepAttachmentIds" value="${esc(file.id)}" checked><span class="file-ext">${esc(fileExtension(file.name))}</span><span class="existing-file-name">${esc(file.name)}</span><small>${formatBytes(file.size || 0)}</small></label>`).join('');
   }
   function attachmentUploadFields(existingFiles) {
-    return `<div class="form-field"><label for="fieldAttachmentFiles">Attachments / Evidence</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files stay in this browser. Include them in your OfficeFlow backup.</div>`;
+    return `<div class="form-field"><label for="fieldAttachmentFiles">Attachments / Evidence</label><label class="upload-zone" for="fieldAttachmentFiles"><span class="upload-symbol">＋</span><span><b>Choose files to attach</b><small>PDF, MD, DOC, DOCX, XLS, XLSX, CSV, images, ZIP, text, and more</small></span></label><input class="file-input" id="fieldAttachmentFiles" name="files" type="file" multiple><div class="selected-files" id="selectedFiles"></div></div>${existingFiles ? `<div class="form-field"><label>Saved attachments <span class="optional">(uncheck to remove)</span></label><div class="existing-files">${existingFiles}</div></div>` : ''}<div class="attachment-notice">Files are stored in your private cloud account. Include them in your OfficeFlow backup.</div>`;
   }
   function updateSelectedFiles() {
     const input = $('fieldAttachmentFiles');
@@ -400,7 +406,8 @@
     target.innerHTML = files.length ? files.map(f => `<span class="selected-file-chip"><span class="file-ext">${esc(fileExtension(f.name))}</span>${esc(f.name)} <small>${formatBytes(f.size)}</small></span>`).join('') : '';
   }
 
-  async function saveEntryAttachments(project, collectionName, isEdit, existingEntry, formData) {
+  async function saveEntryAttachments(project, collectionName, isEdit, existingEntry, formData, expected) {
+    cloud.assertGeneration(expected);
     const keepIds = formData.getAll('keepAttachmentIds');
     const priorFiles = isEdit ? (existingEntry.attachments || []) : [];
     const retained = priorFiles.filter(f => keepIds.includes(f.id));
@@ -410,15 +417,21 @@
     const attachments = [...retained];
     for (const file of pickedFiles) {
       const id = makeId();
-      await storeAttachment({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file });
+      await storeAttachment({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file }, expected);
       attachments.push({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size });
     }
-    for (const file of removed) await removeAttachment(file.id);
+    cloud.assertGeneration(expected);
+    for (const file of removed) cloud.removeAfterSave(file.id);
     return attachments;
   }
 
   async function submitModal(event) {
     event.preventDefault();
+    if (busy || !cloud.user) return;
+    busy = true;
+    const expected = cloud.generation;
+    $('modalSubmit').disabled = true;
+    try {
     const project = activeProject();
     const formData = new FormData(event.currentTarget);
     const value = Object.fromEntries(formData.entries());
@@ -436,7 +449,7 @@
     if (modalMode === 'task' || modalMode === 'editTask') {
       const isEdit = modalMode === 'editTask';
       const task = isEdit ? project.tasks.find(t => t.id === editingId) : null;
-      const done = value.done === 'true' ? true : isEdit ? !!task?.done : false;
+      const done = value.done === 'true';
       const data = { title: value.title.trim(), description: (value.description || '').trim(), priority: ['low','medium','high'].includes(value.priority) ? value.priority : 'medium', dueDate: value.dueDate || '', done, updatedAt: new Date().toISOString() };
       if (!data.title) return;
       if (task) {
@@ -467,9 +480,10 @@
       if (!value.title.trim()) return;
       let attachments;
       try {
-        attachments = await saveEntryAttachments(project, collectionName, isEdit, entry, formData);
+        attachments = await saveEntryAttachments(project, collectionName, isEdit, entry, formData, expected);
+        cloud.assertGeneration(expected);
       } catch (error) {
-        console.error(error); showToast(error.message || 'Could not store attachments. Try using the Start OfficeFlow launcher.'); return;
+        console.error(error); showToast(error.message || 'Could not store attachments in your cloud account.'); return;
       }
       const base = { title: value.title.trim(), url, notes: (value.notes || '').trim(), attachments, updatedAt: new Date().toISOString() };
       let data = base;
@@ -479,8 +493,9 @@
       else project[collectionName].unshift({ id: makeId(), ...data, createdAt: new Date().toISOString() });
       saveState(); closeModal(); render();
       const label = type === 'research' ? 'Research entry' : type === 'audit' ? 'Audit issue' : 'Strategy';
-      showToast(`${label} ${isEdit ? 'updated' : 'saved'}.`); return;
+      showToast(`${label} ${isEdit ? 'updated locally; syncing' : 'added; syncing'}.`); return;
     }
+    } finally { busy = false; $('modalSubmit').disabled = false; }
   }
 
   function toggleTask(id) {
@@ -522,7 +537,7 @@
     const entry = project[collectionName].find(item => item.id === id); if (!entry) return;
     if (!confirm(`Delete “${entry.title}” and its attached files? This cannot be undone.`)) return;
     project[collectionName] = project[collectionName].filter(item => item.id !== id);
-    for (const file of (entry.attachments || [])) await removeAttachment(file.id);
+    for (const file of (entry.attachments || [])) cloud.removeAfterSave(file.id);
     saveState(); closeModal(); render(); showToast(`${label} deleted.`);
   }
   function deleteResearch(id) { return deleteLibraryEntry('research', id, 'Research entry'); }
@@ -531,13 +546,13 @@
   async function deleteProject() {
     const project = activeProject(); if (!project) return;
     if (!confirm(`Delete project “${project.name}” and all its tasks, articles, research, audit issues, strategies, and attached files? This cannot be undone. Export a backup first if you may need it.`)) return;
-    for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) for (const file of (entry.attachments || [])) await removeAttachment(file.id);
+    for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) for (const file of (entry.attachments || [])) cloud.removeAfterSave(file.id);
     state.projects = state.projects.filter(p => p.id !== project.id);
     state.activeProjectId = state.projects[0]?.id || null;
     viewMode = 'dashboard'; activeTab = 'tasks'; saveState(); render(); showToast('Project deleted.');
   }
 
-  // Files are stored in IndexedDB so large PDF, Word, and Excel attachments do not fill localStorage.
+  // Legacy IndexedDB is used only when the signed-in owner explicitly imports old local data.
   function openAttachmentDB() {
     if (attachmentDbPromise) return attachmentDbPromise;
     attachmentDbPromise = new Promise((resolve, reject) => {
@@ -552,39 +567,32 @@
     });
     return attachmentDbPromise;
   }
-  async function storeAttachment(record) {
+  async function storeAttachment(record,expected=cloud.generation) {
+    return cloud.upload(record,expected);
+  }
+  async function getLegacyAttachment(id) {
     const db = await openAttachmentDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, 'readwrite');
-      tx.objectStore(DB_STORE).put(record);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error || new Error('File could not be stored'));
-      tx.onabort = () => reject(tx.error || new Error('File storage was aborted'));
+      const req = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
     });
   }
-  async function getAttachment(id) {
-    const db = await openAttachmentDB();
-    return new Promise((resolve, reject) => {
-      const request = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(id);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
+  async function getAttachment(id,expected=cloud.generation) {
+    cloud.assertGeneration(expected);
+    const meta = state.projects.flatMap(p => ['research','audits','strategies'].flatMap(c =>
+      p[c].flatMap(r => r.attachments || []))).find(f => f.id === id);
+    if (!meta) return null;
+    const blob = await cloud.download(id,expected);
+    return { ...meta, blob };
   }
   async function removeAttachment(id) {
-    try {
-      const db = await openAttachmentDB();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, 'readwrite');
-        tx.objectStore(DB_STORE).delete(id);
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
-    } catch (error) { console.warn('Could not remove attachment:', error); }
+    cloud.removeAfterSave(id);
   }
   async function downloadAttachment(id) {
     try {
       const file = await getAttachment(id);
-      if (!file || !file.blob) { showToast('This file is not in the browser storage. Import the backup that contains it.'); return; }
+      if (!file || !file.blob) { showToast('This file is not available in your cloud account. Restore it from a backup.'); return; }
       const url = URL.createObjectURL(file.blob);
       const a = document.createElement('a'); a.href = url; a.download = file.name || 'attachment';
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -615,13 +623,15 @@
   }
 
   async function exportBackup() {
-    const payload = { ...state, exportedAt: new Date().toISOString(), app: 'OfficeFlow', attachmentData: [] };
+    const expected=cloud.generation;
+    const payload = { ...JSON.parse(JSON.stringify(state)), exportedAt: new Date().toISOString(), app: 'OfficeFlow', attachmentData: [] };
     let fileCount = 0;
     try {
-      for (const project of state.projects) {
+      for (const project of payload.projects) {
         for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) {
           for (const meta of (entry.attachments || [])) {
-            const stored = await getAttachment(meta.id);
+            const stored = await getAttachment(meta.id,expected);
+            if (!stored?.blob) throw new Error('Missing attachment: ' + meta.name);
             if (stored?.blob) {
               payload.attachmentData.push({ id: meta.id, name: meta.name, type: meta.type, size: meta.size, dataUrl: await blobToDataUrl(stored.blob) });
               fileCount++;
@@ -630,49 +640,63 @@
         }
       }
     } catch (error) {
-      console.error(error); showToast('Backup could not include attachments. Try again using the local launcher.'); return;
+      console.error(error); showToast('Backup could not include every attachment. Check the cloud connection and try again.'); return;
     }
+    try { cloud.assertGeneration(expected); } catch (e) { showToast(e.message); return; }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = `officeflow-backup-${todayISO()}.json`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(`Backup downloaded with ${fileCount} attached ${fileCount === 1 ? 'file' : 'files'}.`);
   }
+  function allFiles(workspace) {
+    return workspace.projects.flatMap(p => ['research','audits','strategies'].flatMap(c =>
+      p[c].flatMap(r => r.attachments || [])));
+  }
+  async function uploadWorkspace(incoming, readFile) {
+    if (!cloud.user || busy) return;
+    busy = true;
+    const expected=cloud.generation;
+    try {
+      if (!incoming || !Array.isArray(incoming.projects)) throw new Error('Invalid backup format.');
+      const normalized = {version:3, projects:JSON.parse(JSON.stringify(incoming.projects)).map(normaliseProject),
+        activeProjectId:null};
+      if (!confirm(`Import ${normalized.projects.length} project(s) into your signed-in cloud account? This replaces its current workspace. Export a backup first if needed.`)) return;
+      const oldFiles = allFiles(state);
+      const newIds = new Map();
+      for (const meta of allFiles(normalized)) {
+        const originalId = String(meta.id || '');
+        if (newIds.has(originalId)) { meta.id = newIds.get(originalId); continue; }
+        const blob = await readFile(originalId);
+        if (!blob) throw new Error('Backup is missing attachment: ' + meta.name);
+        const id = makeId();
+        await storeAttachment({ id, name: String(meta.name || 'attachment'), type:meta.type||blob.type, size:blob.size, blob },expected);
+        newIds.set(originalId,id);
+        meta.id=id; meta.size=blob.size;
+      }
+      cloud.assertGeneration(expected);
+      for (const file of oldFiles) cloud.removeAfterSave(file.id);
+      state = normalized; viewMode='dashboard'; activeTab='tasks';
+      const synced = await saveState(); render();
+      showToast(synced ? 'Workspace imported and synced.' : 'Imported locally. Resolve cloud sync before leaving.');
+    } catch (error) { console.error(error); showToast(error.message || 'Could not import workspace.'); }
+    finally {busy=false;$('importFileInput').value='';}
+  }
   async function importBackup(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const incoming = JSON.parse(reader.result);
-        if (!incoming || !Array.isArray(incoming.projects)) throw new Error('Invalid backup format');
-        const projects = incoming.projects.map(raw => {
-          const p = normaliseProject({ ...raw });
-          return {
-            id: String(p.id || makeId()), name: String(p.name || 'Untitled project'), description: String(p.description || ''), createdAt: p.createdAt || new Date().toISOString(),
-            tasks: Array.isArray(p.tasks) ? p.tasks.map(t => ({ id: String(t.id || makeId()), title: String(t.title || 'Untitled task'), description: String(t.description || ''), priority: ['low','medium','high'].includes(t.priority) ? t.priority : 'medium', dueDate: String(t.dueDate || ''), done: !!t.done, createdAt: t.createdAt || new Date().toISOString(), updatedAt: t.updatedAt || '', completedAt: t.completedAt || null })) : [],
-            articles: Array.isArray(p.articles) ? p.articles.map(a => ({ id: String(a.id || makeId()), title: String(a.title || 'Untitled article'), status: ARTICLE_STAGES.some(s => s.id === a.status) ? a.status : 'topic', url: String(a.url || ''), notes: String(a.notes || ''), previousWorkflowStage: a.previousWorkflowStage || '', createdAt: a.createdAt || new Date().toISOString(), updatedAt: a.updatedAt || '' })) : [],
-            research: Array.isArray(p.research) ? p.research.map(r => ({ id: String(r.id || makeId()), title: String(r.title || 'Untitled research'), url: String(r.url || ''), notes: String(r.notes || ''), attachments: Array.isArray(r.attachments) ? r.attachments : [], createdAt: r.createdAt || new Date().toISOString(), updatedAt: r.updatedAt || '' })) : [],
-            audits: Array.isArray(p.audits) ? p.audits.map(a => ({ id: String(a.id || makeId()), title: String(a.title || 'Untitled issue'), type: String(a.type || 'Other'), severity: ['low','medium','high','critical'].includes(a.severity) ? a.severity : 'medium', status: ['open','investigating','resolved'].includes(a.status) ? a.status : 'open', url: String(a.url || ''), notes: String(a.notes || ''), attachments: Array.isArray(a.attachments) ? a.attachments : [], createdAt: a.createdAt || new Date().toISOString(), updatedAt: a.updatedAt || '' })) : [],
-            strategies: Array.isArray(p.strategies) ? p.strategies.map(st => ({ id: String(st.id || makeId()), title: String(st.title || 'Untitled strategy'), category: String(st.category || 'Other'), status: ['idea','planned','in-progress','implemented'].includes(st.status) ? st.status : 'idea', url: String(st.url || ''), notes: String(st.notes || ''), attachments: Array.isArray(st.attachments) ? st.attachments : [], createdAt: st.createdAt || new Date().toISOString(), updatedAt: st.updatedAt || '' })) : []
-          };
-        });
-        if (!confirm(`Import ${projects.length} project(s)? This will replace the workspace currently saved in this browser.`)) return;
-        if (Array.isArray(incoming.attachmentData)) {
-          for (const item of incoming.attachmentData) {
-            if (item?.id && item?.dataUrl) {
-              const blob = dataUrlToBlob(item.dataUrl);
-              await storeAttachment({ id: item.id, name: item.name || 'attachment', type: item.type || blob.type, size: item.size || blob.size, blob });
-            }
-          }
-        }
-        state = { version: 3, projects, activeProjectId: projects.some(p => p.id === incoming.activeProjectId) ? incoming.activeProjectId : (projects[0]?.id || null) };
-        viewMode = 'dashboard'; activeTab = 'tasks'; saveState(); render(); showToast('Backup imported successfully.');
-      } catch (error) {
-        console.error(error); showToast('That file is not a valid OfficeFlow backup.');
-      } finally { $('importFileInput').value = ''; }
-    };
-    reader.onerror = () => showToast('Could not read that file.');
-    reader.readAsText(file);
+    if (!file || busy) return;
+    try {
+      const incoming=JSON.parse(await file.text());
+      const records=new Map((Array.isArray(incoming.attachmentData)?incoming.attachmentData:[]).map(x=>[String(x.id),x]));
+      await uploadWorkspace(incoming, async id=>{
+        const record=records.get(id);
+        return record?.dataUrl ? dataUrlToBlob(record.dataUrl) : null;
+      });
+    }catch(e){showToast('Invalid OfficeFlow backup.');$('importFileInput').value='';}
+  }
+  async function migrateLegacy() {
+    const legacy=loadState();
+    if (!legacy.projects.length) {showToast('No previous local projects are present in this browser.');return;}
+    await uploadWorkspace(legacy, async id=>(await getLegacyAttachment(id))?.blob||null);
   }
 
   // Project navigation and dashboard.
@@ -800,18 +824,18 @@
   // Modal, files, and backups.
   $('modalForm').addEventListener('submit', submitModal);
   $('modalFields').addEventListener('change', event => { if (event.target.id === 'fieldAttachmentFiles') updateSelectedFiles(); });
-  $('modalClose').addEventListener('click', closeModal);
-  $('modalCancel').addEventListener('click', closeModal);
+  $('modalClose').addEventListener('click', () => {if(!busy)closeModal();});
+  $('modalCancel').addEventListener('click', () => {if(!busy)closeModal();});
   $('modalDelete').addEventListener('click', () => {
-    if (!editingId) return;
+    if (!editingId || busy) return;
     if (modalMode === 'editTask') deleteTask(editingId);
     if (modalMode === 'editArticle') deleteArticle(editingId);
     if (modalMode === 'editResearch') deleteResearch(editingId);
     if (modalMode === 'editAudit') deleteAudit(editingId);
     if (modalMode === 'editStrategy') deleteStrategy(editingId);
   });
-  $('modalBackdrop').addEventListener('click', event => { if (event.target === $('modalBackdrop')) closeModal(); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
+  $('modalBackdrop').addEventListener('click', event => { if (!busy && event.target === $('modalBackdrop')) closeModal(); });
+  document.addEventListener('keydown', event => { if (!busy && event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
   $('exportBtn').addEventListener('click', exportBackup);
   $('topExportBtn').addEventListener('click', exportBackup);
   $('importBtn').addEventListener('click', () => $('importFileInput').click());
@@ -819,5 +843,27 @@
   $('openSidebar').addEventListener('click', () => $('sidebar').classList.add('open'));
   $('closeSidebar').addEventListener('click', () => $('sidebar').classList.remove('open'));
 
-  render();
+  $('migrateLocalBtn').addEventListener('click', migrateLegacy);
+  cloud.start({
+    onWorkspace: workspace => {
+      const current=state.activeProjectId;
+      state = {version:3, activeProjectId:null, projects:(Array.isArray(workspace?.projects)?workspace.projects:[]).map(normaliseProject)};
+      if(current&&state.projects.some(p=>p.id===current)) state.activeProjectId=current;
+      else {viewMode='dashboard';activeTab='tasks';}
+      closeModal(); render();
+      $('migrateLocalBtn').classList.toggle('hidden', !loadState().projects.length);
+    },
+    onLock: () => {
+      state=blankState(); viewMode='dashboard'; activeTab='tasks'; closeModal();
+      // Clear all rendered user data, including hidden project panels.
+      render();
+      for (const id of ['projectGrid','todoList','doneList','articleBoard','researchGrid','auditGrid','strategyGrid']) {
+        const element=$(id); if(element)element.textContent='';
+      }
+      $('projectTitle').textContent='';$('projectDescription').textContent='';
+      $('projectSearch').value='';$('researchSearch').value='';$('auditSearch').value='';$('strategySearch').value='';
+    },
+    isBusy: () => busy || !!modalMode,
+    onStatus: () => {}
+  });
 })();

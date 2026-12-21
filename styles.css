@@ -217,3 +217,24 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .breadcrumb button{border:0;background:transparent;padding:0;color:#9b9aaa;font-size:inherit;font-weight:550}
 .breadcrumb button:hover{color:var(--purple)}
 .welcome-screen h1,.dashboard-heading h1,.project-title-wrap h1,.stat-card>strong,.summary-card strong,.project-card-main h3,.research-card-heading h3,.panel-toolbar h2,.project-card-mark{font-family:system-ui,'Segoe UI',Arial,sans-serif}
+
+/* Account gate, cloud sync status */
+.cloud-gate{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 12% 2%,#e6e0fc 0,transparent 39%),#f7f7fb}
+.cloud-auth-card{width:min(100%,440px);background:white;border:1px solid #e9e6f3;border-radius:22px;padding:34px;box-shadow:0 22px 68px rgba(47,36,95,.12)}
+.cloud-brand{display:flex;align-items:center;gap:10px;margin-bottom:28px;font-size:19px;letter-spacing:-.5px}
+.cloud-auth-eyebrow{font-size:11px;font-weight:750;letter-spacing:1.2px;color:#8a77d5;margin-bottom:5px}
+.cloud-auth-card h1{font-size:30px;letter-spacing:-1px;margin:0 0 7px;line-height:1.2}
+.cloud-auth-card>p{font-size:13px;line-height:1.65;color:#777589;margin:0 0 24px}
+.cloud-auth-card .form-field label{font-size:12px}
+.cloud-auth-card .form-field input{font-size:14px;padding:12px}
+.cloud-auth-submit{width:100%;font-size:14px;padding:12px}
+.cloud-auth-submit:disabled{opacity:.6;cursor:wait;transform:none}
+#authMessage{font-size:12px;line-height:1.5;color:#74718b;margin:12px 0;overflow-wrap:anywhere}
+#authMessage[data-kind="error"],.save-status[data-kind="error"]{color:#bd4955;font-weight:700}
+#authMessage[data-kind="success"],.save-status[data-kind="success"]{color:#238263}
+.cloud-auth-links{display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;margin-top:13px}
+.cloud-auth-links button{border:0;background:none;color:#7058d8;padding:2px;font-size:12px;font-weight:700}
+.cloud-privacy-note{display:flex;align-items:center;gap:8px;padding-top:19px;margin-top:22px;border-top:1px solid #eeedf4;font-size:11px;color:#878599}
+#cloudEmail{max-width:164px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.save-status{font-weight:650}
+@media(max-width:520px){.cloud-auth-card{padding:26px}.cloud-auth-card h1{font-size:26px}.save-status{display:flex;font-size:10px}}
