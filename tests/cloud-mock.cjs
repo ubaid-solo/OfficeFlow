@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),assert=require('assert/strict'),{JSDOM}=require('jsdom');
-const root=process.argv[2],rows=new Map(),files=new Map();
+const root=process.argv[2],rows=new Map(),files=new Map(),signups=[];
 const blank=()=>({version:3,projects:[],activeProjectId:null});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function fakeClient(){
@@ -17,7 +17,7 @@ function fakeClient(){
     return {data:row?JSON.parse(JSON.stringify(row)):null,error:null};
   },single(){return b.maybeSingle()}};return b
  }
- const client={from,auth:{onAuthStateChange(cb){authListener=cb;setTimeout(()=>cb('INITIAL_SESSION',null),0);},async getUser(){return {data:{user},error:null}},async signInWithPassword({email,password}){user={email,id:email.split('@')[0]};authListener('SIGNED_IN',{user});return {data:{session:{user}},error:null}},async signOut(){user=null;authListener('SIGNED_OUT',null);return {error:null}},async signUp(){return {data:{session:null},error:null}}},storage:{from(){return {async upload(key,blob){if(!user||!key.startsWith(user.id+'/')||files.has(key))return {error:{message:'denied'}};files.set(key,blob);return {error:null}},async download(key){if(!user||!key.startsWith(user.id+'/')||!files.has(key))return {error:{message:'denied'}};return {data:files.get(key),error:null}},async remove(keys){if(!user||keys.some(k=>!k.startsWith(user.id+'/')))return {error:{message:'denied'}};keys.forEach(k=>files.delete(k));return {error:null}}}}}};
+ const client={from,auth:{onAuthStateChange(cb){authListener=cb;setTimeout(()=>cb('INITIAL_SESSION',null),0);},async getUser(){return {data:{user},error:null}},async signInWithPassword({email,password}){user={email,id:email.split('@')[0]};authListener('SIGNED_IN',{user});return {data:{session:{user}},error:null}},async signOut(){user=null;authListener('SIGNED_OUT',null);return {error:null}},async signUp(args){signups.push(args);return {data:{session:null},error:null}}},storage:{from(){return {async upload(key,blob){if(!user||!key.startsWith(user.id+'/')||files.has(key))return {error:{message:'denied'}};files.set(key,blob);return {error:null}},async download(key){if(!user||!key.startsWith(user.id+'/')||!files.has(key))return {error:{message:'denied'}};return {data:files.get(key),error:null}},async remove(keys){if(!user||keys.some(k=>!k.startsWith(user.id+'/')))return {error:{message:'denied'}};keys.forEach(k=>files.delete(k));return {error:null}}}}}};
  return client;
 }
 function device(configured=true){
@@ -30,6 +30,8 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
 (async()=>{
  const unconfigured=device(false);await wait(10);assert(unconfigured.el('officeflowShell').classList.contains('hidden'));assert(unconfigured.el('authSubmit').disabled);unconfigured.dom.window.close();
  const a=device();await wait(10);assert(a.el('officeflowShell').classList.contains('hidden'));
+ a.el('authSignup').click();assert.equal(a.el('authName').required,true);a.el('authName').value='Test-User';a.el('authEmail').value='test@example.test';a.el('authPassword').value='short';await a.cloud.submitAuth();assert.equal(signups.length,0);
+ a.el('authPassword').value='strong-test-only-password';await a.cloud.submitAuth();assert.equal(signups[0].options.data.display_name,'Test-User');assert.equal(a.el('authName').disabled,true);
  await login(a,'alice@example.test');
  a.el('welcomeCreateBtn').click();a.el('fieldName').value='Private Alice project';a.el('fieldDescription').value='Only Alice';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
  assert.equal(rows.get('alice').workspace.projects[0].name,'Private Alice project');
