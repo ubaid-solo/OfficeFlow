@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f7fb">
-  <title>OfficeFlow — Project Workspace</title>
+  <title>OfficeFlow V3 — Workspace</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="v3.css">
 </head>
 <body>
   <section id="cloudGate" class="cloud-gate" aria-labelledby="authHeading">
@@ -17,7 +18,7 @@
       <form id="authForm" data-mode="login">
         <div id="authNameGroup" class="form-field hidden"><label for="authName">Username</label><input id="authName" name="username" type="text" autocomplete="nickname" placeholder="Your display username" maxlength="50" pattern="[A-Za-z0-9_-]{2,50}"></div>
         <div id="authEmailGroup" class="form-field"><label for="authEmail">Email address</label><input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com"></div>
-        <div id="authPasswordGroup" class="form-field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="Your password" required></div>
+        <div id="authPasswordGroup" class="form-field"><label for="authPassword">Password</label><div class="v3-auth-pw"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Your password" required><button type="button" id="authShowPassword" aria-label="Show password">Show</button></div><small id="authPasswordHint" class="field-hint hidden">Use a unique password with at least 12 characters.</small></div>
         <button id="authSubmit" class="primary-btn cloud-auth-submit" type="submit">Sign in</button>
       </form>
       <div id="authMessage" role="status" aria-live="polite"></div>
@@ -29,13 +30,14 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand-row">
         <div class="brand-mark">O</div>
-        <div class="brand-copy"><strong>OfficeFlow</strong><span>WORKSPACE</span></div>
+        <div class="brand-copy"><strong>OfficeFlow</strong><span>WORKSPACE V3</span></div>
         <button class="icon-btn mobile-close" id="closeSidebar" aria-label="Close sidebar">×</button>
       </div>
 
       <button class="new-project-btn" id="newProjectBtn"><span class="plus">＋</span> New project</button>
       <button class="home-link" id="allProjectsBtn"><span class="home-icon">⌂</span> All projects</button>
 
+      <nav id="v3Nav" aria-label="Workspace navigation"></nav>
       <div class="side-label-row"><span class="side-label">YOUR PROJECTS</span><span class="project-count" id="projectCount">0</span></div>
       <nav class="project-list" id="projectList" aria-label="Projects"></nav>
 
@@ -56,7 +58,7 @@
           <div class="breadcrumb"><button id="breadcrumbHome">Workspace</button><b>/</b><strong id="breadcrumbProject">All projects</strong></div>
         </div>
         <div class="topbar-right">
-          <span class="save-status" role="status" aria-live="polite">Checking connection…</span>
+          <button id="v3GlobalSearch" class="v3-btn v3-global-search" data-v3-action="search" aria-label="Search workspace"></button><button class="v3-btn" id="v3ThemeBtn" data-v3-action="theme" aria-label="Toggle light and dark theme"></button><span class="save-status" role="status" aria-live="polite">Checking connection…</span>
           <button class="top-icon-btn" id="topExportBtn" title="Export backup" aria-label="Export backup">↧</button>
         </div>
       </header>
@@ -76,15 +78,16 @@
             <div><span class="eyebrow">YOUR WORKSPACE</span><h1>Your projects</h1><p>Everything you are working on, organised in one place.</p></div>
             <button class="primary-btn" id="dashboardCreateBtn">＋ New project</button>
           </div>
-          <div class="dashboard-summary" id="dashboardSummary"></div>
+          <div class="dashboard-summary" id="dashboardSummary"></div><div id="v3DashboardExtra" style="margin-bottom:20px"></div>
           <div class="project-browser-bar">
-            <label class="project-search"><span>⌕</span><input type="search" id="projectSearch" placeholder="Search projects..."></label>
+            <label class="project-search"><span>⌕</span><input type="search" id="projectSearch" aria-label="Search projects" placeholder="Search projects..."></label>
             <span class="project-browser-count" id="projectBrowserCount">0 projects</span>
           </div>
           <div class="project-grid" id="projectGrid"></div>
           <div class="dashboard-empty hidden" id="dashboardEmpty"><span class="empty-folder">▱</span><strong>No projects match your search</strong><span>Try another project name or clear the search.</span></div>
         </section>
 
+        <section id="v3Page" class="v3-page hidden"></section>
         <div class="project-screen hidden" id="projectScreen">
           <div class="project-heading">
             <div class="project-title-wrap">
@@ -93,7 +96,7 @@
             </div>
             <div class="project-heading-actions">
               <button class="secondary-btn" id="editProjectBtn">✎ <span>Edit project</span></button>
-              <button class="icon-btn danger-quiet" id="deleteProjectBtn" title="Delete project" aria-label="Delete project">⋯</button>
+              <button class="icon-btn danger-quiet" id="deleteProjectBtn" title="Project actions" aria-label="Project actions" data-v3-action="project-menu">⋯</button>
             </div>
           </div>
 
@@ -108,21 +111,23 @@
 
           <div class="workspace-tabs-row">
             <div class="workspace-tabs" role="tablist" aria-label="Project sections">
+              <button class="workspace-tab" data-tab="overview" role="tab" aria-selected="false">Overview</button>
               <button class="workspace-tab active" data-tab="tasks" role="tab" aria-selected="true"><span class="tab-icon">☑</span> Tasks <span class="tab-count" id="tasksTabCount">0</span></button>
               <button class="workspace-tab" data-tab="articles" role="tab" aria-selected="false"><span class="tab-icon">▤</span> Articles <span class="tab-count" id="articlesTabCount">0</span></button>
               <button class="workspace-tab" data-tab="research" role="tab" aria-selected="false"><span class="tab-icon">⌕</span> Research / Competitors <span class="tab-count" id="researchTabCount">0</span></button>
               <button class="workspace-tab" data-tab="audit" role="tab" aria-selected="false"><span class="tab-icon">!</span> Audit <span class="tab-count" id="auditTabCount">0</span></button>
-              <button class="workspace-tab" data-tab="strategy" role="tab" aria-selected="false"><span class="tab-icon">✦</span> Strategy <span class="tab-count" id="strategyTabCount">0</span></button>
+              <button class="workspace-tab" data-tab="strategy" role="tab" aria-selected="false"><span class="tab-icon">✦</span> Strategy <span class="tab-count" id="strategyTabCount">0</span></button><button class="workspace-tab" data-tab="files" role="tab" aria-selected="false">Files</button>
             </div>
             <div class="tab-hint" id="tabHint">Drag tasks between To do and Done.</div>
           </div>
 
+          <section id="v3ProjectOverview" class="tab-panel hidden"></section><section id="v3ProjectFiles" class="tab-panel hidden"></section>
           <section class="tab-panel" id="tasksPanel">
             <div class="panel-toolbar">
               <div><h2>Tasks</h2><p>Plan the work, then drag each task into Done when it is finished.</p></div>
               <button class="primary-btn" id="addTaskBtn">＋ Add task</button>
             </div>
-            <div class="task-board">
+            <div id="v3TaskBar" class="v3-filterbar"></div><div id="v3TaskList" class="hidden"></div><div class="task-board">
               <section class="task-column todo-column" data-task-drop="todo">
                 <div class="column-heading"><div class="column-title"><span class="column-dot todo-dot"></span><h3>To do</h3><span class="count-pill" id="todoCount">0</span></div><span class="column-caption">Your next actions</span></div>
                 <div class="task-list" id="todoList"></div>
@@ -142,7 +147,7 @@
               <div><h2>Articles</h2><p>Collect article topics, track the work, and move finished pieces to Done.</p></div>
               <button class="primary-btn" id="addArticleBtn">＋ Add article</button>
             </div>
-            <div class="article-board-wrap"><div class="article-board" id="articleBoard"></div></div>
+            <div id="v3ArticleBar" class="v3-filterbar"></div><div class="article-board-wrap"><div class="article-board" id="articleBoard"></div></div>
             <div class="board-footnote"><span class="info-mark">↕</span> Drag articles between Topic, Doing, and Done. Select a card to edit its details.</div>
           </section>
 
@@ -151,7 +156,7 @@
               <div><h2>Research / Competitors</h2><p>Save competitor pages, research notes, documents, spreadsheets, and useful links.</p></div>
               <button class="primary-btn" id="addResearchBtn">＋ Add entry</button>
             </div>
-            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="researchSearch" placeholder="Search titles, notes, or URLs..."></label><span class="research-helper">Attach files or save a link for later.</span></div>
+            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="researchSearch" aria-label="Search research entries" placeholder="Search titles, notes, or URLs..."></label><span class="research-helper">Attach files or save a link for later.</span></div>
             <div class="research-grid" id="researchGrid"></div>
             <div class="research-empty hidden" id="researchEmpty"><span class="research-empty-icon">⌕</span><strong id="researchEmptyTitle">Your research library is empty</strong><span id="researchEmptyText">Save your first competitor link, note, or file here.</span></div>
           </section>
@@ -165,7 +170,7 @@
               <div class="audit-mini-stat"><span class="audit-mini-dot open-dot"></span><div><strong id="auditOpenCount">0</strong><small>Open / in progress</small></div></div>
               <div class="audit-mini-stat"><span class="audit-mini-dot resolved-dot"></span><div><strong id="auditResolvedCount">0</strong><small>Resolved</small></div></div>
             </div>
-            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="auditSearch" placeholder="Search issues, URLs, notes, or files..."></label><select id="auditFilter" class="filter-select" aria-label="Filter audit issues"><option value="all">All statuses</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option></select></div>
+            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="auditSearch" aria-label="Search audit issues" placeholder="Search issues, URLs, notes, or files..."></label><select id="auditFilter" class="filter-select" aria-label="Filter audit issues"><option value="all">All statuses</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option></select></div>
             <div class="research-grid" id="auditGrid"></div>
             <div class="research-empty hidden" id="auditEmpty"><span class="research-empty-icon">!</span><strong id="auditEmptyTitle">No issues recorded yet</strong><span id="auditEmptyText">Add a bug, error, SEO issue, broken link, or other project problem.</span></div>
           </section>
@@ -176,7 +181,7 @@
               <button class="primary-btn" id="addStrategyBtn">＋ Add strategy</button>
             </div>
             <div class="strategy-intro"><span class="strategy-intro-icon">✦</span><div><strong>A home for the bigger picture</strong><p>Save complete strategies as written notes, attach documents, or link external plans.</p></div></div>
-            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="strategySearch" placeholder="Search strategies, categories, notes, or files..."></label><span class="research-helper">SEO · Content · Marketing · Product · Development</span></div>
+            <div class="research-tools"><label class="research-search"><span>⌕</span><input type="search" id="strategySearch" aria-label="Search strategies" placeholder="Search strategies, categories, notes, or files..."></label><span class="research-helper">SEO · Content · Marketing · Product · Development</span></div>
             <div class="research-grid" id="strategyGrid"></div>
             <div class="research-empty hidden" id="strategyEmpty"><span class="research-empty-icon">✦</span><strong id="strategyEmptyTitle">Your strategy library is empty</strong><span id="strategyEmptyText">Save a plan, decision, idea, or long-term direction for this project.</span></div>
           </section>
@@ -195,11 +200,14 @@
     </section>
   </div>
 
+  <div class="v3-overlay hidden" id="v3Overlay"></div><input type="file" id="v3CSVInput" accept=".csv,text/csv" hidden>
   <input type="file" id="importFileInput" accept=".json,application/json" hidden>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
   <script src="cloud-config.js"></script>
+  <script src="sync-core.js"></script>
   <script src="cloud.js"></script>
+  <script src="v3.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

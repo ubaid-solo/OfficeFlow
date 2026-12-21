@@ -1,6 +1,7 @@
 (() => {
   'use strict';
 
+  const V3 = window.OfficeV3;
   const STORAGE_KEY = 'officeflow_workspace_v1';
   const DB_NAME = 'officeflow_attachments_v1';
   const DB_STORE = 'files';
@@ -24,9 +25,9 @@
   let modalMode = null;
   let editingId = null;
   let toastTimer = null;
-  let attachmentDbPromise = null;
+  let attachmentDbPromise = null, previousFocus = null;
 
-  function blankState() { return { version: 3, activeProjectId: null, projects: [] }; }
+  function blankState() { return V3.normalizeWorkspace({projects:[]}); }
   function normaliseProject(project) {
     const p = project && typeof project === 'object' ? project : {};
     p.id=String(p.id||makeId()); p.name=String(p.name||'Untitled project'); p.description=String(p.description||'');
@@ -63,7 +64,7 @@
     p.audits.forEach(a => { if (!Array.isArray(a.attachments)) a.attachments = []; });
     p.strategies.forEach(st => { if (!Array.isArray(st.attachments)) st.attachments = []; });
     delete p.blogs;
-    return p;
+    return V3.normalizeProject(p);
   }
   function loadState() {
     try {
@@ -107,7 +108,7 @@
     } catch { return ''; }
   }
   function openProject(id) {
-    if (!state.projects.some(p => p.id === id)) return;
+    if (!state.projects.some(p => p.id === id && !p.archived)) return;
     state.activeProjectId = id;
     viewMode = 'project';
     activeTab = 'tasks';
@@ -125,13 +126,14 @@
     const project = viewMode === 'project' ? activeProject() : null;
     if (viewMode === 'project' && !project) viewMode = 'dashboard';
     const showProject = viewMode === 'project' && !!project;
-    const showDashboard = viewMode === 'dashboard' && state.projects.length > 0;
-    $('welcomeScreen').classList.toggle('hidden', state.projects.length > 0);
+    const showDashboard = ['dashboard','projects'].includes(viewMode) && state.projects.some(p=>!p.archived);
+    $('welcomeScreen').classList.toggle('hidden', !['dashboard','projects'].includes(viewMode)||state.projects.some(p=>!p.archived));
     $('dashboardScreen').classList.toggle('hidden', !showDashboard);
     $('projectScreen').classList.toggle('hidden', !showProject);
-    $('breadcrumbProject').textContent = showProject ? project.name : 'All projects';
+    $('breadcrumbProject').textContent = showProject ? project.name : ({projects:'Projects',day:'My Day',calendar:'Calendar',seo:'SEO Performance',files:'File Manager',reports:'Reports',trash:'Archive & Trash',settings:'Settings'}[viewMode]||'Projects');
     $('breadcrumbHome').classList.toggle('current', !showProject);
-    if (showDashboard) renderDashboard();
+    if (showDashboard){renderDashboard();$('dashboardSummary').classList.toggle('hidden',viewMode==='projects');$('v3DashboardExtra').classList.toggle('hidden',viewMode==='projects');}
+    V3.renderPage(viewMode);
     if (!showProject) return;
 
     $('projectTitle').textContent = project.name;
@@ -155,6 +157,7 @@
     $('researchPanel').classList.toggle('hidden', activeTab !== 'research');
     $('auditPanel').classList.toggle('hidden', activeTab !== 'audit');
     $('strategyPanel').classList.toggle('hidden', activeTab !== 'strategy');
+    V3.renderProjectExtras(project,activeTab);
     document.querySelectorAll('.workspace-tab').forEach(btn => {
       const active = btn.dataset.tab === activeTab;
       btn.classList.toggle('active', active);
@@ -176,14 +179,15 @@
   }
 
   function renderProjects() {
-    $('projectCount').textContent = state.projects.length;
+    const active=state.projects.filter(p=>!p.archived);
+    $('projectCount').textContent = active.length;
     $('allProjectsBtn').classList.toggle('current', viewMode === 'dashboard');
     const list = $('projectList');
-    if (!state.projects.length) {
+    if (!active.length) {
       list.innerHTML = '<div class="sidebar-no-projects">No projects yet.<br>Create one to get started.</div>';
       return;
     }
-    list.innerHTML = state.projects.map(p => {
+    list.innerHTML = active.map(p => {
       const selected = viewMode === 'project' && p.id === state.activeProjectId;
       const open = p.tasks.filter(t => !t.done).length;
       return `<button class="project-item ${selected ? 'active' : ''}" data-project-id="${esc(p.id)}"><span class="project-folder">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</span><span class="project-item-name">${esc(p.name)}</span><span class="project-item-meta">${open}</span></button>`;
@@ -191,7 +195,7 @@
   }
 
   function renderDashboard() {
-    const projects = state.projects;
+    const projects = state.projects.filter(p=>!p.archived);
     const tasks = projects.flatMap(p => p.tasks);
     const articles = projects.flatMap(p => p.articles);
     const research = projects.flatMap(p => p.research);
@@ -211,7 +215,7 @@
 
   function renderProjectCards() {
     const query = ($('projectSearch').value || '').trim().toLowerCase();
-    const matches = state.projects.filter(p => `${p.name} ${p.description || ''}`.toLowerCase().includes(query));
+    const matches = state.projects.filter(p=>!p.archived).filter(p => `${p.name} ${p.description || ''}`.toLowerCase().includes(query));
     $('projectBrowserCount').textContent = `${matches.length} ${matches.length === 1 ? 'project' : 'projects'}`;
     $('dashboardEmpty').classList.toggle('hidden', matches.length > 0);
     $('projectGrid').innerHTML = matches.map(p => {
@@ -231,16 +235,7 @@
     }).join('');
   }
 
-  function renderTasks(project) {
-    const todo = project.tasks.filter(t => !t.done).sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-    const done = project.tasks.filter(t => t.done).sort((a,b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
-    $('todoCount').textContent = todo.length;
-    $('doneCountPill').textContent = done.length;
-    $('todoEmpty').classList.toggle('hidden', todo.length > 0);
-    $('doneEmpty').classList.toggle('hidden', done.length > 0);
-    $('todoList').innerHTML = todo.map(t => taskCard(t, false)).join('');
-    $('doneList').innerHTML = done.map(t => taskCard(t, true)).join('');
-  }
+  function renderTasks(project) { V3.renderTaskBoard(project, taskCard); }
   function taskCard(task, completed) {
     const overdue = task.dueDate && !completed && task.dueDate < todayISO();
     const priority = ['low','medium','high'].includes(task.priority) ? task.priority : 'medium';
@@ -250,15 +245,18 @@
       <div class="task-main"><div class="task-title-row"><div class="task-title">${esc(task.title)}</div><div class="task-actions"><button class="mini-action" data-action="edit-task" data-id="${esc(task.id)}" title="Edit">✎</button><button class="mini-action delete" data-action="delete-task" data-id="${esc(task.id)}" title="Delete">×</button></div></div>
       ${task.description ? `<div class="task-description">${esc(task.description)}</div>` : ''}
       <div class="task-meta"><span class="priority ${priority}">${priority[0].toUpperCase()+priority.slice(1)} priority</span>${task.dueDate ? `<span class="task-due ${overdue ? 'overdue' : ''}">${overdue ? 'Overdue · ' : 'Due · '}${esc(formatDate(task.dueDate))}</span>` : ''}</div>
-      </div></article>`;
+      ${V3.taskControls(task,activeProject())}</div></article>`;
   }
 
   function renderArticles(project) {
-    $('articleBoard').innerHTML = ARTICLE_STAGES.map(stage => {
-      const articles = project.articles.filter(a => a.status === stage.id).sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-      return `<section class="article-column stage-${stage.id}" data-article-drop="${stage.id}">
-        <div class="article-col-head"><div><div class="article-col-name"><span class="column-dot" style="background:${stage.color}"></span>${esc(stage.label)}</div><small>${esc(stage.hint)}</small></div><span class="article-col-count">${articles.length}</span></div>
-        <div class="article-cards">${articles.length ? articles.map(articleCard).join('') : `<div class="article-empty">No articles here yet</div>`}</div>
+    V3.renderArticleBar(); const rows=V3.filteredArticles(project), stages=V3.getArticleStages();
+    $('articleBoard').style.gridTemplateColumns=stages.length>3?'repeat('+stages.length+', minmax(220px,1fr))':'';
+    $('articleBoard').style.minWidth=stages.length>3?'1550px':'';
+    $('articleBoard').innerHTML = stages.map(stage => {
+      const articles=rows.filter(a=>state.settings.advancedArticles?V3.articleStage(a)===stage.id:a.status===stage.id);
+      return `<section class="article-column stage-${esc(stage.base)}" data-article-drop="${esc(stage.id)}">
+        <div class="article-col-head"><div class="article-col-name"><span class="column-dot" style="background:${stage.color}"></span>${esc(stage.label)}</div><span class="article-col-count">${articles.length}</span></div>
+        <div class="article-cards">${articles.length?articles.map(articleCard).join(''):'<div class="article-empty">No articles here yet</div>'}</div>
       </section>`;
     }).join('');
   }
@@ -268,6 +266,8 @@
       <div class="article-card-top"><span class="drag-handle" aria-hidden="true">⠿</span><div class="article-card-title">${esc(article.title)}</div><button class="mini-action" data-action="edit-article" data-id="${esc(article.id)}" title="Edit article">✎</button></div>
       ${article.notes ? `<div class="article-card-note">${esc(article.notes)}</div>` : ''}
       <div class="article-card-foot"><span>${article.updatedAt ? `Updated ${esc(formatDate(article.updatedAt.slice(0,10)))}` : ''}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="article-link">Open URL ↗</a>` : ''}</div>
+      ${(article.attachments||[]).map(f=>`<button type="button" class="file-chip" data-v3-action="download" data-rid="${esc(f.id)}">${esc(f.name)}</button>`).join('')}
+      ${V3.articleControls(article,activeProject())}
     </article>`;
   }
 
@@ -277,7 +277,7 @@
   }
   function renderResearch(project) {
     const query = ($('researchSearch').value || '').trim().toLowerCase();
-    const entries = project.research.filter(r => `${r.title || ''} ${r.url || ''} ${r.notes || ''} ${(r.attachments || []).map(a => a.name).join(' ')}`.toLowerCase().includes(query));
+    const entries = project.research.slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).filter(r => `${r.title || ''} ${r.url || ''} ${r.notes || ''} ${(r.tags||[]).join(' ')} ${r.category||''} ${r.competitor||''} ${(r.attachments || []).map(a => a.name).join(' ')}`.toLowerCase().includes(query));
     $('researchGrid').innerHTML = entries.map(entry => libraryCard(entry, 'research')).join('');
     const isEmpty = entries.length === 0;
     $('researchEmpty').classList.toggle('hidden', !isEmpty);
@@ -299,13 +299,13 @@
       ${url ? `<a class="research-url" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><span>↗</span>${esc(entry.url)}</a>` : ''}
       ${files ? `<div class="research-files">${files}</div>` : ''}
       <div class="research-card-footer"><span>${(entry.attachments || []).length} ${(entry.attachments || []).length === 1 ? 'file' : 'files'}</span><div class="library-card-actions"><button data-action="edit-${type}" data-id="${esc(entry.id)}" class="text-edit">Edit</button><button data-action="delete-${type}" data-id="${esc(entry.id)}" class="text-delete">Delete</button></div></div>
-    </article>`;
+    ${V3.libControls(entry, type==='audit'?'audits':type==='strategy'?'strategies':'research',activeProject())}</article>`;
   }
 
   function renderAudits(project) {
     const query = ($('auditSearch').value || '').trim().toLowerCase();
     const filter = $('auditFilter').value || 'all';
-    const entries = project.audits.filter(a => {
+    const entries = project.audits.slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).filter(a => {
       const matches = `${a.title || ''} ${a.url || ''} ${a.notes || ''} ${a.type || ''} ${a.severity || ''} ${(a.attachments || []).map(f => f.name).join(' ')}`.toLowerCase().includes(query);
       return matches && (filter === 'all' || a.status === filter);
     });
@@ -314,13 +314,13 @@
     $('auditEmpty').classList.toggle('hidden', !isEmpty);
     $('auditEmptyTitle').textContent = project.audits.length ? 'No matching audit issues' : 'No issues recorded yet';
     $('auditEmptyText').textContent = project.audits.length ? 'Try another search or status filter.' : 'Add a bug, error, SEO issue, broken link, or other project problem.';
-    $('auditOpenCount').textContent = project.audits.filter(a => a.status !== 'resolved').length;
-    $('auditResolvedCount').textContent = project.audits.filter(a => a.status === 'resolved').length;
+    $('auditOpenCount').textContent = project.audits.slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).filter(a => a.status !== 'resolved').length;
+    $('auditResolvedCount').textContent = project.audits.slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).filter(a => a.status === 'resolved').length;
   }
 
   function renderStrategies(project) {
     const query = ($('strategySearch').value || '').trim().toLowerCase();
-    const entries = project.strategies.filter(st => `${st.title || ''} ${st.url || ''} ${st.notes || ''} ${st.category || ''} ${st.status || ''} ${(st.attachments || []).map(f => f.name).join(' ')}`.toLowerCase().includes(query));
+    const entries = project.strategies.slice().sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).filter(st => `${st.title || ''} ${st.url || ''} ${st.notes || ''} ${st.category || ''} ${st.status || ''} ${(st.attachments || []).map(f => f.name).join(' ')}`.toLowerCase().includes(query));
     $('strategyGrid').innerHTML = entries.map(entry => libraryCard(entry, 'strategy')).join('');
     const isEmpty = entries.length === 0;
     $('strategyEmpty').classList.toggle('hidden', !isEmpty);
@@ -330,6 +330,7 @@
 
   function openModal(mode, id = null) {
     if (busy || !cloud.user) return;
+    previousFocus=document.activeElement;
     modalMode = mode;
     editingId = id;
     const project = activeProject();
@@ -377,6 +378,11 @@
       setTimeout(() => updateSelectedFiles(), 0);
     }
 
+    fields.insertAdjacentHTML('beforeend',V3.fields(mode,record,project));
+    if(mode==='article'||mode==='editArticle')fields.insertAdjacentHTML('beforeend',attachmentUploadFields(attachmentChecklist(record?.attachments||[])));
+    if(mode==='task'||mode==='editTask')$('fieldTaskStatus')?.closest('.form-field')?.classList.add('hidden');
+    if((mode==='article'||mode==='editArticle')&&state.settings.advancedArticles)$('fieldArticleStatus')?.closest('.form-field')?.classList.add('hidden');
+    V3.noteToolbar();
     $('modalEyebrow').textContent = eyebrow;
     $('modalTitle').textContent = title;
     $('modalSubmit').textContent = submit;
@@ -391,6 +397,7 @@
     $('modalFields').innerHTML = '';
     modalMode = null;
     editingId = null;
+    if(previousFocus?.isConnected)previousFocus.focus(); previousFocus=null;
   }
   function attachmentChecklist(files) {
     return (files || []).map(file => `<label class="existing-file"><input type="checkbox" name="keepAttachmentIds" value="${esc(file.id)}" checked><span class="file-ext">${esc(fileExtension(file.name))}</span><span class="existing-file-name">${esc(file.name)}</span><small>${formatBytes(file.size || 0)}</small></label>`).join('');
@@ -409,17 +416,19 @@
   async function saveEntryAttachments(project, collectionName, isEdit, existingEntry, formData, expected) {
     cloud.assertGeneration(expected);
     const keepIds = formData.getAll('keepAttachmentIds');
-    const priorFiles = isEdit ? (existingEntry.attachments || []) : [];
+    const priorFiles = isEdit ? (existingEntry?.attachments || []) : [];
     const retained = priorFiles.filter(f => keepIds.includes(f.id));
     const removed = priorFiles.filter(f => !keepIds.includes(f.id));
     const pickedFiles = Array.from($('fieldAttachmentFiles')?.files || []);
     if (pickedFiles.some(f => f.size > 50 * 1024 * 1024)) throw new Error('Each attachment must be smaller than 50 MB.');
     const attachments = [...retained];
-    for (const file of pickedFiles) {
-      const id = makeId();
+    const uploaded=[];
+    try{for (let i=0;i<pickedFiles.length;i++) {
+      const file=pickedFiles[i],id=makeId();
+      showToast('Uploading '+(i+1)+' of '+pickedFiles.length+' files…');
       await storeAttachment({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size, blob: file }, expected);
-      attachments.push({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size });
-    }
+      uploaded.push(id);attachments.push({ id, name: file.name, type: file.type || 'application/octet-stream', size: file.size });
+    }}catch(err){if(expected===cloud.generation&&cloud.user&&uploaded.length)try{await cloud.client.storage.from('officeflow-attachments').remove(uploaded.map(id=>cloud.path(id)))}catch{}throw err;}
     cloud.assertGeneration(expected);
     for (const file of removed) cloud.removeAfterSave(file.id);
     return attachments;
@@ -437,7 +446,7 @@
     const value = Object.fromEntries(formData.entries());
     if (modalMode === 'project') {
       const p = { id: makeId(), name: value.name.trim(), description: (value.description || '').trim(), tasks: [], articles: [], research: [], audits: [], strategies: [], createdAt: new Date().toISOString() };
-      state.projects.push(p); state.activeProjectId = p.id; viewMode = 'project'; activeTab = 'tasks';
+      state.projects.push(V3.normalizeProject(p)); V3.activity('Created project',p.name,p.id); state.activeProjectId = p.id; viewMode = 'project'; activeTab = 'tasks';
       saveState(); closeModal(); render(); showToast('Project created. Let’s get to work!'); return;
     }
     if (modalMode === 'editProject' && project) {
@@ -449,14 +458,15 @@
     if (modalMode === 'task' || modalMode === 'editTask') {
       const isEdit = modalMode === 'editTask';
       const task = isEdit ? project.tasks.find(t => t.id === editingId) : null;
-      const done = value.done === 'true';
-      const data = { title: value.title.trim(), description: (value.description || '').trim(), priority: ['low','medium','high'].includes(value.priority) ? value.priority : 'medium', dueDate: value.dueDate || '', done, updatedAt: new Date().toISOString() };
+      const extra=V3.parseRecord('tasks',value,task||{});
+      const done = extra.done;
+      const data = { title: value.title.trim(), description: (value.description || '').trim(), priority: ['low','medium','high'].includes(value.priority) ? value.priority : 'medium', dueDate: value.dueDate || '', done, updatedAt: new Date().toISOString(), ...extra };
       if (!data.title) return;
       if (task) {
         const changedToDone = !task.done && done;
-        Object.assign(task, data, { completedAt: done ? (task.completedAt || new Date().toISOString()) : null });
+        Object.assign(task, data, { completedAt: done ? (task.completedAt || new Date().toISOString()) : null }); if(changedToDone)V3.recurrence(project,task);
       } else project.tasks.unshift({ id: makeId(), ...data, createdAt: new Date().toISOString(), completedAt: done ? new Date().toISOString() : null });
-      saveState(); closeModal(); render(); showToast(isEdit ? 'Task updated.' : 'Task added.'); return;
+      V3.activity(isEdit?'Updated task':'Created task',data.title,project.id);saveState(); closeModal(); render(); showToast(isEdit ? 'Task updated · syncing' : 'Task added · syncing'); return;
     }
 
     if (modalMode === 'article' || modalMode === 'editArticle') {
@@ -464,10 +474,11 @@
       const article = isEdit ? project.articles.find(a => a.id === editingId) : null;
       const url = (value.url || '').trim();
       if (url && !safeHttpUrl(url)) { showToast('Please enter a valid http or https URL.'); $('fieldArticleUrl').focus(); return; }
-      const data = { title: value.title.trim(), status: ARTICLE_STAGES.some(s => s.id === value.status) ? value.status : 'topic', url, notes: (value.notes || '').trim(), updatedAt: new Date().toISOString() };
+      const data = { title: value.title.trim(), status: ARTICLE_STAGES.some(s => s.id === value.status) ? value.status : 'topic', url, notes: (value.notes || '').trim(), updatedAt: new Date().toISOString(), ...V3.parseRecord('articles',value,article||{}) };
+      try { data.attachments = await saveEntryAttachments(project,'articles',isEdit,article,formData,expected); } catch(error){showToast(error.message);return;}
       if (!data.title) return;
       if (article) Object.assign(article, data); else project.articles.unshift({ id: makeId(), ...data, createdAt: new Date().toISOString() });
-      saveState(); closeModal(); render(); showToast(isEdit ? 'Article updated.' : 'Article added to Topic.'); return;
+      V3.activity(isEdit?'Updated article':'Created article',data.title,project.id);saveState(); closeModal(); render(); showToast(isEdit ? 'Article updated · syncing' : 'Article added to '+data.status+' · syncing'); return;
     }
 
     if (modalMode === 'research' || modalMode === 'editResearch' || modalMode === 'audit' || modalMode === 'editAudit' || modalMode === 'strategy' || modalMode === 'editStrategy') {
@@ -485,73 +496,30 @@
       } catch (error) {
         console.error(error); showToast(error.message || 'Could not store attachments in your cloud account.'); return;
       }
-      const base = { title: value.title.trim(), url, notes: (value.notes || '').trim(), attachments, updatedAt: new Date().toISOString() };
+      const base = { title: value.title.trim(), url, notes: (value.notes || '').trim(), attachments, updatedAt: new Date().toISOString(), ...V3.parseRecord(collectionName,value,entry||{}) };
       let data = base;
       if (type === 'audit') data = { ...base, type: value.type || 'Other', severity: ['low','medium','high','critical'].includes(value.severity) ? value.severity : 'medium', status: ['open','investigating','resolved'].includes(value.status) ? value.status : 'open' };
       if (type === 'strategy') data = { ...base, category: value.category || 'Other', status: ['idea','planned','in-progress','implemented'].includes(value.status) ? value.status : 'idea' };
       if (entry) Object.assign(entry, data);
       else project[collectionName].unshift({ id: makeId(), ...data, createdAt: new Date().toISOString() });
-      saveState(); closeModal(); render();
+      V3.activity(isEdit?'Updated '+type:'Created '+type,data.title,project.id);saveState(); closeModal(); render();
       const label = type === 'research' ? 'Research entry' : type === 'audit' ? 'Audit issue' : 'Strategy';
       showToast(`${label} ${isEdit ? 'updated locally; syncing' : 'added; syncing'}.`); return;
     }
     } finally { busy = false; $('modalSubmit').disabled = false; }
   }
 
-  function toggleTask(id) {
-    const project = activeProject(); if (!project) return;
-    const task = project.tasks.find(t => t.id === id); if (!task) return;
-    task.done = !task.done;
-    task.completedAt = task.done ? new Date().toISOString() : null;
-    task.updatedAt = new Date().toISOString();
-    saveState(); render(); showToast(task.done ? 'Task moved to Done.' : 'Task moved back to To do.');
-  }
-  function moveTask(id, destination) {
-    const project = activeProject(); if (!project || !['todo','done'].includes(destination)) return;
-    const task = project.tasks.find(t => t.id === id); if (!task || task.done === (destination === 'done')) return;
-    task.done = destination === 'done';
-    task.completedAt = task.done ? new Date().toISOString() : null;
-    task.updatedAt = new Date().toISOString();
-    saveState(); render(); showToast(task.done ? 'Task moved to Done.' : 'Task moved to To do.');
-  }
-  function moveArticle(id, destination) {
-    const project = activeProject(); if (!project || !ARTICLE_STAGES.some(s => s.id === destination)) return;
-    const article = project.articles.find(a => a.id === id); if (!article || article.status === destination) return;
-    article.status = destination; article.updatedAt = new Date().toISOString();
-    saveState(); render(); showToast(`Article moved to ${ARTICLE_STAGES.find(s => s.id === destination).label}.`);
-  }
-  function deleteTask(id) {
-    const project = activeProject(); if (!project) return;
-    const task = project.tasks.find(t => t.id === id); if (!task) return;
-    if (!confirm(`Delete “${task.title}”? This cannot be undone.`)) return;
-    project.tasks = project.tasks.filter(t => t.id !== id); saveState(); closeModal(); render(); showToast('Task deleted.');
-  }
-  function deleteArticle(id) {
-    const project = activeProject(); if (!project) return;
-    const article = project.articles.find(a => a.id === id); if (!article) return;
-    if (!confirm(`Delete “${article.title}”? This cannot be undone.`)) return;
-    project.articles = project.articles.filter(a => a.id !== id); saveState(); closeModal(); render(); showToast('Article deleted.');
-  }
-  async function deleteLibraryEntry(collectionName, id, label) {
-    const project = activeProject(); if (!project) return;
-    const entry = project[collectionName].find(item => item.id === id); if (!entry) return;
-    if (!confirm(`Delete “${entry.title}” and its attached files? This cannot be undone.`)) return;
-    project[collectionName] = project[collectionName].filter(item => item.id !== id);
-    for (const file of (entry.attachments || [])) cloud.removeAfterSave(file.id);
-    saveState(); closeModal(); render(); showToast(`${label} deleted.`);
-  }
-  function deleteResearch(id) { return deleteLibraryEntry('research', id, 'Research entry'); }
-  function deleteAudit(id) { return deleteLibraryEntry('audits', id, 'Audit issue'); }
-  function deleteStrategy(id) { return deleteLibraryEntry('strategies', id, 'Strategy'); }
-  async function deleteProject() {
-    const project = activeProject(); if (!project) return;
-    if (!confirm(`Delete project “${project.name}” and all its tasks, articles, research, audit issues, strategies, and attached files? This cannot be undone. Export a backup first if you may need it.`)) return;
-    for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) for (const file of (entry.attachments || [])) cloud.removeAfterSave(file.id);
-    state.projects = state.projects.filter(p => p.id !== project.id);
-    state.activeProjectId = state.projects[0]?.id || null;
-    viewMode = 'dashboard'; activeTab = 'tasks'; saveState(); render(); showToast('Project deleted.');
-  }
-
+  function reorderWithin(list,id,targetId){if(!targetId||id===targetId)return;const from=list.findIndex(x=>x.id===id),to=list.findIndex(x=>x.id===targetId);if(from<0||to<0)return;const [item]=list.splice(from,1);list.splice(list.findIndex(x=>x.id===targetId),0,item);}
+  function toggleTask(id) {const p=activeProject(),t=p?.tasks.find(t=>t.id===id);if(!t)return;moveTask(id,t.done?'todo':'done');}
+  function moveTask(id,destination,targetId) {const p=activeProject(),t=p?.tasks.find(t=>t.id===id);if(!t||!['todo','doing','hold','done'].includes(destination))return;if(destination==='done'&&!t.done&&(t.dependencies||[]).some(i=>p.tasks.some(x=>x.id===i&&!x.done))&&!confirm('This task has unfinished dependencies. Mark it done anyway?'))return;V3.setTaskStage(p,t,destination);reorderWithin(p.tasks,id,targetId);V3.activity('Moved task',t.title,p.id);saveState();render();showToast('Task moved · syncing');}
+  function moveArticle(id,destination,targetId) {const p=activeProject(),a=p?.articles.find(a=>a.id===id);if(!a)return;V3.setArticleStage(a,destination);reorderWithin(p.articles,id,targetId);V3.activity('Moved article',a.title,p.id);saveState();render();showToast('Article moved · syncing');}
+  function deleteTask(id){const p=activeProject(),t=p?.tasks.find(x=>x.id===id);if(!t)return;V3.softDelete('tasks',t,p);closeModal();render();}
+  function deleteArticle(id){const p=activeProject(),a=p?.articles.find(x=>x.id===id);if(!a)return;V3.softDelete('articles',a,p);closeModal();render();}
+  function deleteLibraryEntry(collection,id){const p=activeProject(),r=p?.[collection].find(x=>x.id===id);if(!r)return;V3.softDelete(collection,r,p);closeModal();render();}
+  function deleteResearch(id){deleteLibraryEntry('research',id)}
+  function deleteAudit(id){deleteLibraryEntry('audits',id)}
+  function deleteStrategy(id){deleteLibraryEntry('strategies',id)}
+  function deleteProject(){const p=activeProject();if(!p)return;if(!confirm('Move "'+p.name+'" and its work to Trash? You can restore it.'))return;V3.softDelete('projects',p,p);state.activeProjectId=null;viewMode='dashboard';activeTab='tasks';closeModal();render();}
   // Legacy IndexedDB is used only when the signed-in owner explicitly imports old local data.
   function openAttachmentDB() {
     if (attachmentDbPromise) return attachmentDbPromise;
@@ -580,8 +548,7 @@
   }
   async function getAttachment(id,expected=cloud.generation) {
     cloud.assertGeneration(expected);
-    const meta = state.projects.flatMap(p => ['research','audits','strategies'].flatMap(c =>
-      p[c].flatMap(r => r.attachments || []))).find(f => f.id === id);
+    const meta=allFiles(state).find(f=>f.id===id);
     if (!meta) return null;
     const blob = await cloud.download(id,expected);
     return { ...meta, blob };
@@ -627,18 +594,8 @@
     const payload = { ...JSON.parse(JSON.stringify(state)), exportedAt: new Date().toISOString(), app: 'OfficeFlow', attachmentData: [] };
     let fileCount = 0;
     try {
-      for (const project of payload.projects) {
-        for (const collection of ['research','audits','strategies']) for (const entry of project[collection]) {
-          for (const meta of (entry.attachments || [])) {
-            const stored = await getAttachment(meta.id,expected);
-            if (!stored?.blob) throw new Error('Missing attachment: ' + meta.name);
-            if (stored?.blob) {
-              payload.attachmentData.push({ id: meta.id, name: meta.name, type: meta.type, size: meta.size, dataUrl: await blobToDataUrl(stored.blob) });
-              fileCount++;
-            }
-          }
-        }
-      }
+      const seen=new Set();for(const meta of allFiles(payload)){if(seen.has(meta.id))continue;seen.add(meta.id);try{const stored=await getAttachment(meta.id,expected);if(!stored?.blob)throw Error('Missing file');payload.attachmentData.push({id:meta.id,name:meta.name,type:meta.type,size:meta.size,dataUrl:await blobToDataUrl(stored.blob)});fileCount++;}catch(error){(payload.missingAttachments??=[]).push({id:meta.id,name:meta.name});}}
+      if(payload.missingAttachments?.length&&!confirm('Some attachments could not be backed up. Download metadata and available files anyway?'))return;
     } catch (error) {
       console.error(error); showToast('Backup could not include every attachment. Check the cloud connection and try again.'); return;
     }
@@ -647,11 +604,11 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = `officeflow-backup-${todayISO()}.json`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`Backup downloaded with ${fileCount} attached ${fileCount === 1 ? 'file' : 'files'}.`);
+    showToast(`Backup downloaded with ${fileCount} file(s)${payload.missingAttachments?.length?' (some files missing)':''}.`);
   }
   function allFiles(workspace) {
-    return workspace.projects.flatMap(p => ['research','audits','strategies'].flatMap(c =>
-      p[c].flatMap(r => r.attachments || [])));
+    function projectFiles(p){return ['tasks','articles','research','audits','strategies'].flatMap(c=>(p[c]||[]).flatMap(r=>r.attachments||[]));}
+    return [...(workspace.projects||[]).flatMap(projectFiles),...(workspace.trash||[]).flatMap(e=>e.collection==='projects'?projectFiles(e.item):e.item?.attachments||[])];
   }
   async function uploadWorkspace(incoming, readFile) {
     if (!cloud.user || busy) return;
@@ -659,24 +616,29 @@
     const expected=cloud.generation;
     try {
       if (!incoming || !Array.isArray(incoming.projects)) throw new Error('Invalid backup format.');
-      const normalized = {version:3, projects:JSON.parse(JSON.stringify(incoming.projects)).map(normaliseProject),
-        activeProjectId:null};
-      if (!confirm(`Import ${normalized.projects.length} project(s) into your signed-in cloud account? This replaces its current workspace. Export a backup first if needed.`)) return;
-      const oldFiles = allFiles(state);
+      const normalized=V3.normalizeWorkspace({...incoming,projects:JSON.parse(JSON.stringify(incoming.projects)).map(normaliseProject)});
+      const list=normalized.projects.map((p,i)=>(i+1)+'. '+p.name).join('\n');
+      const chosen=prompt('Select project numbers separated by commas, or type ALL to import every project. This safely adds copies; current projects are preserved.\n'+list,'ALL');if(chosen===null)return;
+      if(chosen.trim().toUpperCase()!=='ALL'){const selected=new Set(chosen.split(',').map(x=>Number(x.trim())));normalized.projects=normalized.projects.filter((p,i)=>selected.has(i+1));normalized.trash=[];}
+      if(!normalized.projects.length&&!normalized.trash.length){showToast('No projects selected.');return;}
+      if(!confirm('Import '+normalized.projects.length+' project(s) as separate copies? Existing projects remain untouched.'))return;
       const newIds = new Map();
+      const missing=[];
       for (const meta of allFiles(normalized)) {
         const originalId = String(meta.id || '');
         if (newIds.has(originalId)) { meta.id = newIds.get(originalId); continue; }
         const blob = await readFile(originalId);
-        if (!blob) throw new Error('Backup is missing attachment: ' + meta.name);
+        if (!blob) {missing.push(originalId);continue;}
         const id = makeId();
         await storeAttachment({ id, name: String(meta.name || 'attachment'), type:meta.type||blob.type, size:blob.size, blob },expected);
         newIds.set(originalId,id);
         meta.id=id; meta.size=blob.size;
       }
       cloud.assertGeneration(expected);
-      for (const file of oldFiles) cloud.removeAfterSave(file.id);
-      state = normalized; viewMode='dashboard'; activeTab='tasks';
+      if(missing.length){if(!confirm('This backup is missing '+missing.length+' file(s). Import records and the available attachments only?')){try{await cloud.client.storage.from('officeflow-attachments').remove([...newIds.values()].map(f=>cloud.path(f)))}catch{}return;}const removeMissing=p=>{for(const c of ['tasks','articles','research','audits','strategies'])for(const r of p[c]||[])if(r.attachments)r.attachments=r.attachments.filter(f=>!missing.includes(f.id));};for(const p of normalized.projects)removeMissing(p);for(const e of normalized.trash||[]){if(e.collection==='projects')removeMissing(e.item);else if(e.item?.attachments)e.item.attachments=e.item.attachments.filter(f=>!missing.includes(f.id));}}
+      for(const p of normalized.projects){const old=p.id;p.id=makeId();p.name=p.name+' (imported)';for(const e of normalized.trash||[])if(e.projectId===old)e.projectId=p.id;state.projects.push(p);}
+      for(const e of normalized.trash||[]){e.id=makeId();if(e.collection==='projects')e.item.id=makeId();state.trash.push(e);}
+      viewMode='dashboard'; activeTab='tasks';
       const synced = await saveState(); render();
       showToast(synced ? 'Workspace imported and synced.' : 'Imported locally. Resolve cloud sync before leaving.');
     } catch (error) { console.error(error); showToast(error.message || 'Could not import workspace.'); }
@@ -718,7 +680,7 @@
   $('welcomeCreateBtn').addEventListener('click', () => openModal('project'));
   $('dashboardCreateBtn').addEventListener('click', () => openModal('project'));
   $('editProjectBtn').addEventListener('click', () => openModal('editProject'));
-  $('deleteProjectBtn').addEventListener('click', deleteProject);
+
 
   // Project tabs.
   $('addTaskBtn').addEventListener('click', () => openModal('task'));
@@ -726,7 +688,7 @@
   $('addResearchBtn').addEventListener('click', () => openModal('research'));
   $('addAuditBtn').addEventListener('click', () => openModal('audit'));
   $('addStrategyBtn').addEventListener('click', () => openModal('strategy'));
-  document.querySelectorAll('.workspace-tab').forEach(btn => btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); }));
+  document.querySelectorAll('.workspace-tab').forEach(btn => {btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });btn.addEventListener('keydown', e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const tabs=[...document.querySelectorAll('.workspace-tab')];const i=tabs.indexOf(btn);const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;tabs[n].click();tabs[n].focus();})});
 
   // Task board interactions.
   $('tasksPanel').addEventListener('click', event => {
@@ -759,7 +721,7 @@
   $('tasksPanel').addEventListener('drop', event => {
     const zone = event.target.closest('[data-task-drop]'); if (!zone) return;
     event.preventDefault(); zone.classList.remove('drag-over');
-    const id = event.dataTransfer.getData('text/plain'); if (id) moveTask(id, zone.dataset.taskDrop);
+    const id = event.dataTransfer.getData('text/plain'); if (id) moveTask(id, zone.dataset.taskDrop,event.target.closest('[data-task-id]')?.dataset.taskId);
   });
 
   // Article board interactions.
@@ -767,11 +729,11 @@
     const action = event.target.closest('[data-action="edit-article"]');
     if (action) { openModal('editArticle', action.dataset.id); return; }
     const card = event.target.closest('[data-article-id]');
-    if (card && !event.target.closest('a')) openModal('editArticle', card.dataset.articleId);
+    if (card && !event.target.closest('a,button,select,input,[data-v3-action]')) openModal('editArticle', card.dataset.articleId);
   });
   $('articleBoard').addEventListener('keydown', event => {
     const card = event.target.closest('[data-article-id]');
-    if (card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openModal('editArticle', card.dataset.articleId); }
+    if (card && event.target===card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openModal('editArticle', card.dataset.articleId); }
   });
   $('articleBoard').addEventListener('dragstart', event => {
     const card = event.target.closest('[data-article-id]'); if (!card) return;
@@ -796,7 +758,7 @@
   $('articleBoard').addEventListener('drop', event => {
     const zone = event.target.closest('[data-article-drop]'); if (!zone) return;
     event.preventDefault(); zone.classList.remove('drag-over');
-    const id = event.dataTransfer.getData('text/plain'); if (id) moveArticle(id, zone.dataset.articleDrop);
+    const id = event.dataTransfer.getData('text/plain'); if (id) moveArticle(id, zone.dataset.articleDrop,event.target.closest('[data-article-id]')?.dataset.articleId);
   });
 
   // Research library.
@@ -835,7 +797,7 @@
     if (modalMode === 'editStrategy') deleteStrategy(editingId);
   });
   $('modalBackdrop').addEventListener('click', event => { if (!busy && event.target === $('modalBackdrop')) closeModal(); });
-  document.addEventListener('keydown', event => { if (!busy && event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
+  document.addEventListener('keydown', event => { if (!$('modalBackdrop').classList.contains('hidden')) V3.trap(event,$('modalBackdrop')); if (!busy && event.key === 'Escape' && !$('modalBackdrop').classList.contains('hidden')) closeModal(); });
   $('exportBtn').addEventListener('click', exportBackup);
   $('topExportBtn').addEventListener('click', exportBackup);
   $('importBtn').addEventListener('click', () => $('importFileInput').click());
@@ -844,22 +806,24 @@
   $('closeSidebar').addEventListener('click', () => $('sidebar').classList.remove('open'));
 
   $('migrateLocalBtn').addEventListener('click', migrateLegacy);
+  V3.init({getState:()=>state,getProject:activeProject,getView:()=>viewMode,setView:v=>{viewMode=v;render();},setTab:t=>{activeTab=t;render();},openProject,openModal,render,save:saveState,toast:showToast,download:downloadAttachment,getAttachment,deleteProject,exportBackup,cloud});
   cloud.start({
     onWorkspace: workspace => {
       const current=state.activeProjectId;
-      state = {version:3, activeProjectId:null, projects:(Array.isArray(workspace?.projects)?workspace.projects:[]).map(normaliseProject)};
+      state = V3.normalizeWorkspace({...workspace,projects:(Array.isArray(workspace?.projects)?workspace.projects:[]).map(normaliseProject)});
       if(current&&state.projects.some(p=>p.id===current)) state.activeProjectId=current;
-      else {viewMode='dashboard';activeTab='tasks';}
-      closeModal(); render();
+      else if(viewMode==='project') {viewMode='dashboard';activeTab='tasks';}
+      closeModal(); render(); V3.onWorkspace();
       $('migrateLocalBtn').classList.toggle('hidden', !loadState().projects.length);
     },
     onLock: () => {
-      state=blankState(); viewMode='dashboard'; activeTab='tasks'; closeModal();
+      state=blankState(); viewMode='dashboard'; activeTab='tasks'; closeModal(); V3.onLock();
       // Clear all rendered user data, including hidden project panels.
       render();
       for (const id of ['projectGrid','todoList','doneList','articleBoard','researchGrid','auditGrid','strategyGrid']) {
         const element=$(id); if(element)element.textContent='';
       }
+      for(const e of ['v3Page','v3DashboardExtra','v3TaskList','v3ProjectOverview','v3ProjectFiles'])if($(e))$(e).textContent='';
       $('projectTitle').textContent='';$('projectDescription').textContent='';
       $('projectSearch').value='';$('researchSearch').value='';$('auditSearch').value='';$('strategySearch').value='';
     },

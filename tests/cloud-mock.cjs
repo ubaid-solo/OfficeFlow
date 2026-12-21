@@ -23,7 +23,7 @@ function fakeClient(){
 function device(configured=true){
  const dom=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8'),{url:'https://ubaid-solo.github.io/OfficeFlow/',runScripts:'outside-only'});
  const w=dom.window;w.alert=()=>{};w.confirm=()=>true;w.OFFICEFLOW_CLOUD_CONFIG=configured?{url:'https://test.supabase.co',publishableKey:'sb_publishable_mock'}:{};w.supabase={createClient:fakeClient};
- w.eval(fs.readFileSync(path.join(root,'cloud.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'app.js'),'utf8'));
+ for(const file of ['sync-core.js','cloud.js','v3.js','app.js'])w.eval(fs.readFileSync(path.join(root,file),'utf8'));
  return {dom,w,d:w.document,cloud:w.officeFlowCloud,el:id=>w.document.getElementById(id)};
 }
 async function login(x,email){x.el('authEmail').value=email;x.el('authPassword').value='not-a-real-password';x.el('authForm').dispatchEvent(new x.w.Event('submit',{bubbles:true,cancelable:true}));await wait(50);assert(!x.el('officeflowShell').classList.contains('hidden'),'login did not open');}
@@ -42,11 +42,47 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  await a.cloud.upload({id:'f1',blob});assert.equal((await b.cloud.download('f1')).size,blob.size);
  // Another account is empty and cannot address Alice's files.
  const c=device();await wait(10);await login(c,'bob@example.test');assert.equal(rows.get('bob').workspace.projects.length,0);await assert.rejects(()=>c.cloud.download('f1'));
+
+ // V3 task flows: recurring task, checklist, tags, timer and Trash restore.
+ a.el('addTaskBtn').click();a.el('fieldTitle').value='Recurring SEO review';
+ a.d.querySelector('[name="v3Repeat"]').value='weekly';
+ a.d.querySelector('[name="v3Checklist"]').value='Check indexing\nReview links';
+ a.d.querySelector('[name="v3Tags"]').value='SEO, review';
+ a.el('fieldDueDate').value='2026-12-21';
+ a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
+ let p=rows.get('alice').workspace.projects[0],t=p.tasks.find(t=>t.title==='Recurring SEO review');
+ assert.equal(t.checklist.length,2);assert.equal(t.repeat,'weekly');assert.equal(t.tags[0],'SEO');
+ let check=a.d.querySelector('[data-v3-check]');check.checked=true;check.dispatchEvent(new a.w.Event('change',{bubbles:true}));await wait(20);
+ assert(rows.get('alice').workspace.projects[0].tasks.find(x=>x.id===t.id).checklist[0].done);
+ a.d.querySelector('[data-action="toggle-task"][data-id="'+t.id+'"]').click();await wait(30);
+ p=rows.get('alice').workspace.projects[0];assert(p.tasks.find(x=>x.id===t.id).done);assert(p.tasks.some(x=>x.title===t.title&&!x.done&&x.dueDate==='2026-12-28'));
+ a.d.querySelector('[data-action="delete-task"][data-id="'+t.id+'"]').click();await wait(20);
+ assert(rows.get('alice').workspace.trash.some(e=>e.item.id===t.id));
+ a.d.querySelector('[data-v3-nav="trash"]').click();a.d.querySelector('[data-v3-action="restore"]').click();await wait(30);
+ assert(rows.get('alice').workspace.projects[0].tasks.some(x=>x.id===t.id));assert.equal(rows.get('alice').workspace.trash.length,0);
+ // Dashboard and global search.
+ a.d.querySelector('[data-v3-nav="day"]').click();assert(a.el('v3Page').textContent.includes('My Day'));
+ a.el('v3GlobalSearch').click();a.el('v3GlobalQuery').value='Recurring';a.el('v3GlobalQuery').dispatchEvent(new a.w.Event('input',{bubbles:true}));assert(a.el('v3SearchResults').textContent.includes('Recurring SEO review'));
+ a.d.querySelector('[data-v3-action="close-dialog"]').click();
+ a.d.querySelector('[data-v3-nav="calendar"]').click();assert(a.d.querySelectorAll('[data-cal-date]').length>=28);a.d.querySelector('[data-v3-action="cal-week"]').click();assert.equal(a.d.querySelectorAll('[data-cal-date]').length,7);a.d.querySelector('[data-v3-action="cal-day"]').click();assert.equal(a.d.querySelectorAll('[data-cal-date]').length,1);
+ // SEO CSV parser and manual reporting data.
+ let testP={seoRows:[]};let csv='Date,Clicks,Impressions,CTR,Position\n2026-12-20,15,300,5%,8.2\n2026-12-21,20,500,4%,7.1';
+ assert.equal(a.w.OfficeV3.importSEO(csv,testP),2);assert.equal(testP.seoRows[1].clicks,20);assert.equal(a.w.OfficeV3.importSEO(csv,testP),2);assert.equal(testP.seoRows.length,2);
+ a.d.querySelector('[data-v3-nav="seo"]').click();a.d.querySelector('[data-v3-action="seo-manual"]').click();
+ a.el('v3DialogForm').querySelector('[name="clicks"]').value='15';a.el('v3DialogForm').querySelector('[name="impressions"]').value='300';a.el('v3DialogForm').querySelector('[name="position"]').value='8.1';
+ a.el('v3DialogForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
+ assert.equal(rows.get('alice').workspace.projects[0].seoRows[0].clicks,15);
+ a.d.querySelector('[data-v3-nav="reports"]').click();assert(a.el('v3Page').textContent.includes('Private Alice project'));
+ a.d.querySelector('[data-v3-nav="settings"]').click();a.el('v3Theme').value='dark';a.el('v3Theme').dispatchEvent(new a.w.Event('change',{bubbles:true}));await wait(20);assert.equal(a.d.documentElement.dataset.theme,'dark');
+ // Different-device edits on different records must merge rather than overwrite.
+ await b.cloud.refresh();let base=JSON.parse(JSON.stringify(rows.get('alice').workspace)),la=JSON.parse(JSON.stringify(base)),lb=JSON.parse(JSON.stringify(base));la.projects[0].description='Device A description';lb.projects[0].tasks[0].description='Device B task description';
+ assert.equal(await a.cloud.save(la),true);assert.equal(await b.cloud.save(lb),true);assert.equal(rows.get('alice').workspace.projects[0].description,'Device A description');assert.equal(rows.get('alice').workspace.projects[0].tasks[0].description,'Device B task description');
+ await a.cloud.refresh();await b.cloud.refresh();
  // Two writers based on same revision cannot overwrite each other silently.
- let aw=JSON.parse(JSON.stringify(rows.get('alice').workspace));aw.projects[0].name='Device A updated';assert.equal(await a.cloud.save(aw),true);
- let bw=JSON.parse(JSON.stringify(aw));bw.projects[0].name='Device B conflict';assert.equal(await b.cloud.save(bw),false);assert(b.cloud.conflict);assert.equal(rows.get('alice').workspace.projects[0].name,'Device A updated');
+ let aw=JSON.parse(JSON.stringify(rows.get('alice').workspace));let bw=JSON.parse(JSON.stringify(aw));aw.projects[0].name='Device A updated';assert.equal(await a.cloud.save(aw),true);
+ bw.projects[0].name='Device B conflict';assert.equal(await b.cloud.save(bw),false);assert(b.cloud.conflict);assert.equal(rows.get('alice').workspace.projects[0].name,'Device A updated');
  await b.cloud.manualSync();assert.equal(b.cloud.conflict,false);assert(b.el('projectGrid').textContent.includes('Device A updated'));
  await a.cloud.signOut();await wait(10);assert(a.el('officeflowShell').classList.contains('hidden'));assert(!a.el('projectGrid').textContent.includes('Private Alice'));assert(!a.el('projectTitle').textContent);
  for(const x of [a,b,c])x.dom.window.close();
- console.log('PASS: fail-closed config, login gate, project + task cloud writes, cross-device load, account isolation with mock server, private-file access, revision conflict handling and logout.');
+ console.log('PASS: auth gate, regression flows, account isolation, attachments, recurrence, checklist, tags, Trash restore, global search, month/week/day calendar, CSV parser, manual SEO, reporting, dark theme, disjoint-device merge, conflict handling and logout.');
 })().catch(e=>{console.error(e);process.exit(1)});

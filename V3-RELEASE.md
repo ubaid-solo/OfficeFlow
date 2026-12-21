@@ -1,0 +1,20 @@
+# OfficeFlow V3
+
+OfficeFlow V3 upgrades the existing authenticated personal workspace without replacing its Supabase database or its private attachment bucket. Older workspaces are normalized in the browser on load, and the first subsequent edit saves the backwards-compatible V4 JSON workspace format. Preserve your V2 export before importing workspaces.
+
+## Features
+- Dashboard and Projects, My Day, global search (Ctrl/Cmd+K), quick task (Ctrl/Cmd+Shift+N), responsive project views, readable type, light/dark/system theme, profile settings.
+- Task board and list, optional four columns, filters and ordering, recurring tasks, checklists, tags, estimates, dependency warnings, timers, duplication, project moves and ordering.
+- Three-column and detailed content production workflows, target keywords, search intent, publication dates, document and image URLs, attachments and internal link notes.
+- Project overview, file manager with text/raster image preview and downloads, research categorization/pinning, competitor comparison, formatted Markdown note read view, audit review dates/evidence, strategy goals/KPIs/milestones, record-to-task conversion.
+- Month/week/day calendar, drag date rescheduling where mouse drag is available; status/date form controls on touch devices. In-app due and overdue reminders.
+- Manual SEO metrics and Search Console CSV parsing for Dates/Queries/Pages, recent daily comparison, manual keyword position history, CSV export.
+- Report period/project filters and HTML/CSV/print-to-PDF exports.
+- Archive, recoverable Trash, explicit permanent deletion, backup selection/import as copies, available-file/metadata export.
+- Conservative field/record-level three-way reconciliation of edits from multiple devices, encrypted browser draft recovery, explicit conflict handling. The server still stores a single JSON workspace per authenticated account using revision-based compare-and-swap. Draft encryption uses a non-exportable key in the same browser profile; it does not protect from an attacker controlling that profile. New uploads require connectivity. Email/push notifications and external automatic rank tracking are not provided.
+
+## Hosted Auth
+Public signup is hidden in the personal OfficeFlow interface because the owner already has a confirmed account. The **server's** Allow new users to sign up setting and Auth Site URL / Redirect URLs are Supabase Dashboard settings, not frontend flags. Disable server signup and use https://ubaid-solo.github.io/OfficeFlow/ for both URL settings. Preserve the owner account. The published configuration contains only a public publishable key, not a service role key or user password.
+
+## Test scope
+The mocked browser integration test covers login gates, account isolation, cross-device reads, private file access, task creation, recurrence, checklist, tag, trash restoration, searches, calendar, SEO CSV parser and manual entry, reports, theme, distinct-record merge and overlapping edit conflict behavior. The existing hosted Supabase RLS and private bucket were inspected without reading user data. Actual authenticated production usability and email/reset tests require the owner’s own browser/session. No real user records were modified during development testing.

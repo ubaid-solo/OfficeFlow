@@ -4,11 +4,9 @@
   const cfg = window.OFFICEFLOW_CLOUD_CONFIG || {};
   const $ = id => document.getElementById(id);
   const TABLE = 'officeflow_workspaces', BUCKET = 'officeflow-attachments';
-  const blank = () => ({ version: 3, activeProjectId: null, projects: [] });
+  const blank = () => ({ version: 4, activeProjectId: null, projects: [], trash: [], activity: [], settings: {} });
   const copy = value => JSON.parse(JSON.stringify(value));
-  const fileIds = value => new Set((value?.projects || []).flatMap(p =>
-    ['research','audits','strategies'].flatMap(c => (p[c] || []).flatMap(r =>
-      (r.attachments || []).map(f => f.id)))));
+  const fileIds = value => OfficeSync.allFileIds(value);
   const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id);
   const message = err => String(err?.message || err || 'Unexpected error');
   const publicKey = key => {
@@ -20,7 +18,7 @@
   class OfficeFlowCloud {
     constructor() {
       this.client = null; this.user = null; this.revision = null;
-      this.pending = null; this.running = null; this.conflict = false;
+      this.pending = null; this.running = null; this.conflict = false; this.base=null; this.draftSaved=false; this.inflight=null;
       this.initializing = false; this.loading = false; this.recovery = false;
       this.removals = new Set(); this.generation = 0; this.callbacks = null;
     }
@@ -43,6 +41,7 @@
       this.callbacks?.onWorkspace?.(workspace);
     }
     mode(mode) {
+      if(mode==='signup'&&cfg.signupAllowed===false)mode='login';
       const recovery = mode==='recovery', signup = mode==='signup';
       $('authForm').dataset.mode = mode;
       $('authHeading').textContent = recovery ? 'Choose a new password' : mode==='signup' ? 'Create your account' : mode==='forgot' ? 'Reset your password' : 'Welcome back';
@@ -58,15 +57,16 @@
       $('authPassword').autocomplete = mode==='signup'||recovery?'new-password':'current-password';
       $('authSubmit').textContent = recovery?'Update password':mode==='signup'?'Create account':mode==='forgot'?'Send reset link':'Sign in';
       $('authLinks').classList.toggle('hidden',recovery);
-      $('authSignup').classList.toggle('hidden',mode==='signup');
+      $('authSignup').classList.toggle('hidden',mode==='signup'||cfg.signupAllowed===false);
       $('authLogin').classList.toggle('hidden',mode==='login');
       $('authForgot').classList.toggle('hidden',mode==='forgot');
-      $('authPassword').value=''; this.authMessage('');
+      $('authPassword').value='';$('authPassword').type='password';$('authShowPassword').textContent='Show';$('authPasswordHint').classList.toggle('hidden',!(signup||recovery)); this.authMessage('');
     }
     async start(callbacks) {
       this.callbacks = callbacks;
       this.showGate(); this.mode('login');
       $('authForm').addEventListener('submit', e => { e.preventDefault(); void this.submitAuth(); });
+      $('authShowPassword').onclick=()=>{const f=$('authPassword');f.type=f.type==='password'?'text':'password';$('authShowPassword').textContent=f.type==='password'?'Show':'Hide';$('authShowPassword').setAttribute('aria-label',f.type==='password'?'Show password':'Hide password');};
       $('authSignup').onclick=()=>this.mode('signup');
       $('authLogin').onclick=()=>this.mode('login');
       $('authForgot').onclick=()=>this.mode('forgot');
@@ -90,8 +90,9 @@
       });
       window.addEventListener('focus',()=>void this.refresh());
       window.addEventListener('online',()=>void this.refresh());
+      window.addEventListener('offline',()=>this.status('Offline — draft mode','error'));
       window.addEventListener('beforeunload',event=>{
-        if(this.pending||this.running||this.callbacks?.isBusy?.()){event.preventDefault();event.returnValue='';}
+        if((this.pending&&!this.draftSaved)||this.running||this.callbacks?.isBusy?.()){event.preventDefault();event.returnValue='';}
       });
       setInterval(()=>{ if(document.visibilityState==='visible') void this.refresh(); },20000);
       // INITIAL_SESSION is emitted by the SDK after callback URL/session recovery.
@@ -101,6 +102,7 @@
       if(!this.client)return;
       const mode=$('authForm').dataset.mode, email=$('authEmail').value.trim();
       const password=$('authPassword').value;
+      if(mode==='signup'&&cfg.signupAllowed===false){this.authMessage('New registration is disabled in the personal workspace.','error');return;}
       if((mode==='signup'||mode==='recovery')&&password.length<12){this.authMessage('Use at least 12 characters for your password.','error');return;}
       $('authSubmit').disabled=true; this.authMessage('Please wait…');
       try {
@@ -111,7 +113,7 @@
           const name=$('authName').value.trim();
           if(!/^[A-Za-z0-9_-]{2,50}$/.test(name))throw Error('Enter a username using 2–50 letters, numbers, hyphens or underscores.');
           const {data,error}=await this.client.auth.signUp({email,password,options:{data:{display_name:name},emailRedirectTo:cfg.redirectTo||location.href.split('#')[0]}}); if(error)throw error;
-          if(!data.session){this.mode('login');this.authMessage('Check your email to confirm your account, then sign in.','success');}
+          if(!data.session){this.mode('login');this.authMessage('Check your email and open the confirmation link in this browser, then sign in.','success');}
         }else if(mode==='forgot'){
           const {error}=await this.client.auth.resetPasswordForEmail(email,{redirectTo:cfg.redirectTo||location.href.split('#')[0]});if(error)throw error;
           this.authMessage('If this account exists, a password reset link will be sent.','success');
@@ -138,15 +140,26 @@
         this.user=data.user; this.pending=null;this.conflict=false;this.removals.clear();
         const row=await this.readRow(true);
         if(generation!==this.generation)return;
-        this.revision=Number(row.revision);
-        this.showWorkspace(row.workspace);this.status('Cloud synced','success');
+        this.revision=Number(row.revision);this.base=copy(row.workspace);
+        let draft=null;try{draft=await OfficeSync.vault.load(this.user.id)}catch{}
+        if(generation!==this.generation)return;
+        if(draft?.workspace&&draft?.base){
+          const result=OfficeSync.merge(draft.base,draft.workspace,row.workspace);
+          this.removals=new Set(draft.removals||[]);
+          this.pending=result.conflicts.length?copy(draft.workspace):copy(result.value);
+          this.conflict=!!result.conflicts.length;this.draftSaved=true;
+          this.showWorkspace(this.pending);
+          this.status(this.conflict?'Recovered draft — resolve conflict':'Recovered draft — syncing',this.conflict?'error':'info');
+          if(!this.conflict)void this.flush();
+        }else{this.showWorkspace(row.workspace);this.status('Cloud synced','success');}
+
       }catch(e){
         this.user=null;this.revision=null;this.showGate();
         this.authMessage('Could not open workspace: '+message(e)+'. Try signing in again.','error');
       }finally{this.initializing=false}
     }
     lock() {
-      ++this.generation;this.user=null;this.revision=null;this.pending=null;
+      ++this.generation;this.user=null;this.revision=null;this.pending=null;this.base=null;this.inflight=null;this.draftSaved=false;
       this.conflict=false;this.removals.clear();this.showGate();
     }
     async readRow(create=false) {
@@ -162,47 +175,61 @@
       }
       if(!data)throw Error('Workspace was not found.');return data;
     }
+    persistDraft(snapshot) {
+      if(!this.user||!this.base||!snapshot)return;
+      const uid=this.user.id,generation=this.generation,base=copy(this.base);
+      this.draftSaved=false;
+      void OfficeSync.vault.save(uid,{base,workspace:copy(snapshot),removals:[...this.removals]}).then(()=>{if(generation===this.generation)this.draftSaved=true;}).catch(()=>{});
+    }
     save(workspace) {
       if(!this.user||this.revision===null){this.status('Not signed in','error');return Promise.resolve(false);}
-      this.pending=copy(workspace);this.status(this.conflict?'Conflict — export backup':'Syncing…',this.conflict?'error':'info');
+      this.pending=copy(workspace);this.persistDraft(this.pending);
+      this.status(this.conflict?'Conflict — resolve or export':navigator.onLine===false?'Offline — draft queued':'Syncing…',this.conflict||navigator.onLine===false?'error':'info');
       return this.flush();
     }
     async flush() {
       if(this.running)return this.running;
       if(!this.user||!this.pending||this.conflict)return !this.pending;
-      const generation=this.generation,uid=this.user.id;
-      this.running=(async()=>{
+      const generation=this.generation,uid=this.user.id;let attempts=0;
+      const job=(async()=>{
         while(this.pending&&generation===this.generation&&!this.conflict){
-          const snapshot=this.pending;this.pending=null;const next=this.revision+1;
+          const snapshot=this.pending;this.pending=null;this.inflight=snapshot;const next=this.revision+1,base=copy(this.base);
           try{
             const {data,error}=await this.client.from(TABLE).update({workspace:snapshot,revision:next,updated_at:new Date().toISOString()}).eq('user_id',uid).eq('revision',this.revision).select('revision').maybeSingle();
             if(generation!==this.generation)return false;
             if(error)throw error;
             if(!data){
-              this.pending=this.pending||snapshot;this.conflict=true;
-              this.status('Conflict — export backup','error');return false;
+              const latest=await this.readRow();
+              if(generation!==this.generation)return false;
+              const local=this.pending||snapshot;
+              const merged=OfficeSync.merge(base,local,latest.workspace);
+              if(merged.conflicts.length||attempts++>=3||this.callbacks?.isBusy?.()){
+                this.pending=local;this.conflict=true;this.inflight=null;this.persistDraft(local);
+                this.status('Conflict — resolve or export','error');return false;
+              }
+              this.revision=Number(latest.revision);this.base=copy(latest.workspace);
+              this.pending=copy(merged.value);this.inflight=null;this.persistDraft(this.pending);
+              this.showWorkspace(this.pending);this.status('Merged device changes · syncing','info');continue;
             }
-            this.revision=Number(data.revision);
-            // Delete only after metadata was successfully committed. Never delete files
-            // while a stale device has a conflicting or uncommitted workspace.
+            this.revision=Number(data.revision);this.base=copy(snapshot);this.inflight=null;attempts=0;
             const refs=new Set([...fileIds(snapshot),...fileIds(this.pending)]);
             const cleanup=[...this.removals].filter(id=>!refs.has(id));
             if(cleanup.length){
-              try{
-                const result=await this.client.storage.from(BUCKET).remove(cleanup.map(id=>uid+'/'+id));
-                if(!result.error)cleanup.forEach(id=>this.removals.delete(id));
-              }catch(e){console.warn('Attachment cleanup deferred',e);}
+              try{const result=await this.client.storage.from(BUCKET).remove(cleanup.map(id=>uid+'/'+id));if(!result.error)cleanup.forEach(id=>this.removals.delete(id));}
+              catch(e){console.warn('Attachment cleanup deferred',e);}
             }
+            if(this.pending)this.persistDraft(this.pending);
           }catch(e){
             if(generation!==this.generation)return false;
-            this.pending=this.pending||snapshot;
-            this.status('Not synced — retry','error');console.warn('Cloud save deferred',e);return false;
+            this.pending=this.pending||snapshot;this.inflight=null;this.persistDraft(this.pending);
+            this.status('Not synced — retry; draft queued','error');console.warn('Cloud save deferred',e);return false;
           }
         }
-        if(generation===this.generation){this.status('Cloud synced','success');return true;}
+        if(generation===this.generation){this.status('Cloud synced','success');void OfficeSync.vault.clear(uid).catch(()=>{});this.draftSaved=false;return true;}
         return false;
       })();
-      try{return await this.running}finally{this.running=null}
+      this.running=job;
+      try{return await job}finally{if(this.running===job)this.running=null}
     }
     async refresh() {
       if(!this.user||this.loading||this.conflict)return false;
@@ -213,14 +240,14 @@
       try{
         const row=await this.readRow();
         if(generation!==this.generation||this.pending||this.running||this.callbacks?.isBusy?.())return false;
-        if(Number(row.revision)!==this.revision){this.revision=Number(row.revision);this.showWorkspace(row.workspace);}
+        if(Number(row.revision)!==this.revision){this.revision=Number(row.revision);this.base=copy(row.workspace);this.showWorkspace(row.workspace);}
         this.status('Cloud synced','success');return true;
       }catch(e){this.status('Connection unavailable','error');return false;}finally{this.loading=false}
     }
     async manualSync(){
       if(this.conflict){
         if(!confirm('Another device saved changes. Export your current backup first if needed. Reloading will discard your unsynced edits on this device. Reload the cloud workspace now?'))return;
-        try{const row=await this.readRow();this.pending=null;this.conflict=false;this.removals.clear();this.revision=Number(row.revision);this.showWorkspace(row.workspace);this.status('Cloud synced','success');}
+        try{const row=await this.readRow();this.pending=null;this.conflict=false;this.removals.clear();this.revision=Number(row.revision);this.base=copy(row.workspace);void OfficeSync.vault.clear(this.user.id).catch(()=>{});this.showWorkspace(row.workspace);this.status('Cloud synced','success');}
         catch(e){this.status('Could not reload','error')}
       }else{await this.refresh();}
     }
