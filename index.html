@@ -15,6 +15,7 @@
       <h1 id="authHeading">Welcome back</h1>
       <p id="authDescription">Sign in to access your private workspace on any device.</p>
       <form id="authForm" data-mode="login">
+        <div id="authNameGroup" class="form-field hidden"><label for="authName">Username</label><input id="authName" name="username" type="text" autocomplete="nickname" placeholder="Your display username" maxlength="50" pattern="[A-Za-z0-9_-]{2,50}"></div>
         <div id="authEmailGroup" class="form-field"><label for="authEmail">Email address</label><input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com"></div>
         <div id="authPasswordGroup" class="form-field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="Your password" required></div>
         <button id="authSubmit" class="primary-btn cloud-auth-submit" type="submit">Sign in</button>
