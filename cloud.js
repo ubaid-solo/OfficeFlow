@@ -38,14 +38,19 @@
     }
     showWorkspace(workspace) {
       $('cloudGate').classList.add('hidden'); $('officeflowShell').classList.remove('hidden');
-      $('cloudEmail').textContent = this.user?.email || 'Signed in';
+      // Display metadata is cosmetic only; authorization uses the verified user ID.
+      $('cloudEmail').textContent = this.user?.user_metadata?.display_name || this.user?.email || 'Signed in';
       this.callbacks?.onWorkspace?.(workspace);
     }
     mode(mode) {
-      const recovery = mode==='recovery';
+      const recovery = mode==='recovery', signup = mode==='signup';
       $('authForm').dataset.mode = mode;
       $('authHeading').textContent = recovery ? 'Choose a new password' : mode==='signup' ? 'Create your account' : mode==='forgot' ? 'Reset your password' : 'Welcome back';
       $('authDescription').textContent = recovery ? 'Set a new password for your private workspace.' : mode==='signup' ? 'Create an OfficeFlow account to sync your work.' : mode==='forgot' ? 'We will send a password reset link to your email address.' : 'Sign in to access your private workspace on any device.';
+      $('authNameGroup').classList.toggle('hidden',!signup);
+      $('authName').disabled = !signup;
+      $('authName').required = signup;
+      if(!signup) $('authName').value='';
       $('authEmailGroup').classList.toggle('hidden',recovery);
       $('authEmail').required = !recovery;
       $('authPasswordGroup').classList.toggle('hidden',mode==='forgot');
@@ -103,7 +108,9 @@
           const {error}=await this.client.auth.signInWithPassword({email,password}); if(error)throw error;
           this.authMessage('Opening your workspace…');
         }else if(mode==='signup'){
-          const {data,error}=await this.client.auth.signUp({email,password,options:{emailRedirectTo:cfg.redirectTo||location.href.split('#')[0]}}); if(error)throw error;
+          const name=$('authName').value.trim();
+          if(!/^[A-Za-z0-9_-]{2,50}$/.test(name))throw Error('Enter a username using 2–50 letters, numbers, hyphens or underscores.');
+          const {data,error}=await this.client.auth.signUp({email,password,options:{data:{display_name:name},emailRedirectTo:cfg.redirectTo||location.href.split('#')[0]}}); if(error)throw error;
           if(!data.session){this.mode('login');this.authMessage('Check your email to confirm your account, then sign in.','success');}
         }else if(mode==='forgot'){
           const {error}=await this.client.auth.resetPasswordForEmail(email,{redirectTo:cfg.redirectTo||location.href.split('#')[0]});if(error)throw error;
