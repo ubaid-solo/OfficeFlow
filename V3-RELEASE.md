@@ -21,3 +21,9 @@ The mocked browser integration test covers login gates, account isolation, cross
 
 ## V3.1 — Glossy workspace
 Dashboard is the sole project directory, with a single create action and concise cards. Removed the sidebar project list, separate Projects route, repeated dashboard activity panels and duplicated sidebar backup/account controls. Account, backups, local import, sync and appearance are available in Settings. Task cards retain advanced actions through More. Light and dark glass palettes, compact navigation, clearer responsive tabs and a mobile navigation scrim. No database or authentication policy changes.
+
+## V3.2 — Project-first workspace
+- Sign-in opens a project directory with name-only cards, project search and create action; no task metrics, project contents or project navigation are rendered on the home screen.
+- Selecting a project opens its Overview and one sidebar for Tasks, Articles, Research, Audit, Strategy, My Day, Calendar, SEO Performance, Files and Reports. Settings remains an account control, with Archive & Trash and backups. No database migration.
+- Searches, reminders, reports, file previews, SEO imports and quick tasks use the selected project. Filters and transient views reset on a project switch. Explicit Move task remains available; it is the only intentional cross-project task operation.
+- Regression harness tests separate project data across all project sections, plus existing cloud and account isolation.

@@ -214,3 +214,62 @@ input::placeholder,textarea::placeholder {color:var(--muted)!important;opacity:.
 .task-more-actions {display:flex;flex-wrap:wrap;gap:5px;padding-top:7px}
 @media(min-width:1160px){.project-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:781px) and (max-width:1159px){.project-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* V3.2: project-first directory and a single navigation for the open project. */
+.app-shell.project-directory {display:block;grid-template-columns:1fr}
+.project-directory .sidebar,.project-directory .sidebar-scrim,.project-directory #openSidebar {display:none!important}
+.project-directory .content-wrap {max-width:1320px;padding-top:50px}
+.project-directory .dashboard-heading {margin-bottom:29px}
+.project-directory .dashboard-heading h1 {font-size:38px!important;letter-spacing:-1.5px!important}
+.project-directory .project-browser-bar {margin-bottom:19px}
+.project-directory .project-browser-count {font-size:13px;font-weight:600}
+.project-directory .project-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:17px}
+.project-directory .project-card {min-height:145px!important;padding:20px!important;justify-content:space-between}
+.project-directory .project-card-top {margin-bottom:26px}
+.project-directory .project-card-main {margin:0}
+.project-directory .project-card-main h3 {font-size:17px!important;line-height:1.35}
+.project-directory .project-card-mark {width:49px;height:49px}
+.office-home {display:flex;align-items:center;gap:9px;min-width:0;border:0;background:transparent;padding:3px 0;color:var(--ink)!important;cursor:pointer}
+.directory-logo {width:31px;height:31px;display:grid;place-items:center;background:var(--brand-gradient);border:1px solid #ffffff50;box-shadow:var(--accent-shadow);border-radius:9px;color:#fff;font-size:15px;font-weight:800;flex:none}
+#breadcrumbHome #homeLabel {font-weight:730;font-size:14px;color:var(--ink)}
+.account-settings {display:flex;align-items:center;gap:7px;white-space:nowrap}
+.account-settings.current {border-color:var(--purple)!important;color:var(--purple)!important}
+.project-active .sidebar {overflow-y:auto}
+.project-active #v3Nav {gap:3px}
+.project-active #v3Nav .v3-nav {min-height:39px;padding:8px 11px!important}
+.project-active #v3Nav .v3-nav[data-v3-nav="day"] {margin-top:14px}
+.project-nav-count {margin-left:auto;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;background:var(--surface-2);border:1px solid var(--line);border-radius:7px;min-width:21px;text-align:center;padding:0 4px}
+.project-active .project-heading {margin-bottom:25px;padding-bottom:19px;border-bottom:1px solid var(--line)}
+.project-active .v3-page-title {font-size:23px!important;letter-spacing:-.5px!important}
+.project-active .v3-page-head {margin-bottom:19px}
+.project-active .brand-row {margin-bottom:11px}
+.project-active .sidebar-bottom {padding-top:13px}
+.project-active .v3-global-search {width:185px}
+@media(max-width:1100px){
+ .project-directory .content-wrap{padding-top:35px}
+ .project-active .v3-global-search{width:43px}
+}
+@media(max-width:780px){
+ .project-directory .content-wrap {padding-top:25px}
+ .project-directory .dashboard-heading h1 {font-size:30px!important}
+ .project-directory .dashboard-heading p{max-width:210px}
+ .project-directory .project-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,155px),1fr));gap:11px}
+ .project-directory .project-card {min-height:134px!important;padding:15px!important}
+ .project-directory .project-card-top{margin-bottom:20px}
+ .project-directory .project-card-main h3{font-size:15px!important}
+ .account-settings {min-width:38px;min-height:38px;justify-content:center;padding:7px}
+ .account-settings>span:not(.v3-icon){display:none}
+ .project-active .v3-global-search{width:38px}
+ .project-active .topbar .save-status {display:none}
+ .project-active .sidebar #v3Nav .v3-nav {min-height:43px}
+ .project-active .breadcrumb #breadcrumbProject{max-width:24vw}
+ .project-active .project-heading {margin-bottom:18px;padding-bottom:14px}
+ .project-active .v3-page-head {gap:10px}
+}
+@media(max-width:380px){
+ .breadcrumb #breadcrumbHome{display:flex!important}
+ .project-active .breadcrumb #breadcrumbHome .directory-logo{display:none}
+ .project-active .breadcrumb #breadcrumbProject{max-width:21vw}
+ .project-directory .project-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,140px),1fr))}
+ .project-directory .dashboard-heading p{max-width:150px}
+}

@@ -21,7 +21,7 @@
   let busy = false;
   const cloud = window.officeFlowCloud;
   let viewMode = 'dashboard';
-  let activeTab = 'tasks';
+  let activeTab = 'overview';
   let modalMode = null;
   let editingId = null;
   let toastTimer = null;
@@ -83,7 +83,7 @@
   function saveState() {
     return cloud.save(state);
   }
-  function activeProject() { return state.projects.find(p => p.id === state.activeProjectId) || null; }
+  function activeProject() { return viewMode==='project' ? state.projects.find(p => p.id === state.activeProjectId && !p.archived) || null : null; }
   function esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
@@ -107,35 +107,60 @@
       return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
     } catch { return ''; }
   }
+  function resetProjectFilters() {
+    V3.resetProjectView();
+    for (const id of ['researchSearch','auditSearch','strategySearch']) $(id).value='';
+    $('auditFilter').value='all';
+  }
+  function clearProjectContent() {
+    for (const id of ['v3TaskBar','v3TaskList','v3ArticleBar','articleBoard','researchGrid','auditGrid','strategyGrid','v3ProjectOverview']) if($(id))$(id).textContent='';
+    document.querySelector('.task-board').textContent='';
+    $('projectTitle').textContent=''; $('projectDescription').textContent='';
+  }
   function openProject(id) {
-    if (!state.projects.some(p => p.id === id && !p.archived)) return;
+    if (busy || !state.projects.some(p => p.id === id && !p.archived)) return false;
+    const changed = viewMode !== 'project' || state.activeProjectId !== id;
+    if (changed) {closeModal();resetProjectFilters();clearProjectContent();}
     state.activeProjectId = id;
     viewMode = 'project';
-    activeTab = 'tasks';
+    if(changed) activeTab = 'overview';
     render();
     $('sidebar').classList.remove('open');
+    if(changed) {V3.remindProject();$('projectTitle').scrollIntoView?.({block:'nearest'});}
+    return true;
   }
-  function goHome() {
-    viewMode = 'dashboard';
-    render();
+  function goHome() { setView('dashboard'); }
+  function setView(v) {
+    if (busy) return;
+    if (!['dashboard','settings','trash'].includes(v)) return;
+    if(viewMode==='project') {closeModal();resetProjectFilters();clearProjectContent();}
+    V3.closeDialog();state.activeProjectId=null;viewMode=v;activeTab='overview';
     $('sidebar').classList.remove('open');
+    render();
   }
-
+  const projectTabs=['overview','tasks','articles','research','audit','strategy','day','calendar','seo','files','reports'];
+  function setTab(t) {
+    if (busy || !activeProject() || !projectTabs.includes(t)) return;
+    if(activeTab!==t){closeModal();clearProjectContent();V3.closeDialog();}activeTab=t;render();$('sidebar').classList.remove('open');
+  }
   function render() {
-    const project = viewMode === 'project' ? activeProject() : null;
-    if (viewMode === 'project' && !project) viewMode = 'dashboard';
+    const project = activeProject();
+    if (viewMode === 'project' && !project) {viewMode = 'dashboard';state.activeProjectId=null;resetProjectFilters();}
     const showProject = viewMode === 'project' && !!project;
-    if (viewMode === 'projects') viewMode = 'dashboard';
     const showDashboard = viewMode === 'dashboard';
+    $('officeflowShell').classList.toggle('project-directory', !showProject);
+    $('officeflowShell').classList.toggle('project-active', showProject);
+    $('sidebar').classList.toggle('hidden', !showProject);
     $('dashboardScreen').classList.toggle('hidden', !showDashboard);
     $('projectScreen').classList.toggle('hidden', !showProject);
-    $('breadcrumbProject').textContent = showProject ? project.name : ({day:'My Day',calendar:'Calendar',seo:'SEO Performance',files:'Files',reports:'Reports',trash:'Archive & Trash',settings:'Settings'}[viewMode]||'Dashboard');
-    $('breadcrumbHome').classList.toggle('hidden', !showProject);
-    $('breadcrumbDivider').classList.toggle('hidden', !showProject);
-    if (showDashboard) renderDashboard();
-    V3.renderPage(viewMode);
-    if (!showProject) return;
-
+    $('breadcrumbProject').textContent = showProject ? project.name : ({trash:'Archive & Trash',settings:'Settings'}[viewMode]||'');
+    $('breadcrumbProject').classList.toggle('hidden',showDashboard);
+    $('breadcrumbDivider').classList.toggle('hidden',showDashboard);
+    $('homeLabel').textContent = showDashboard?'OfficeFlow':'Projects';
+    $('v3GlobalSearch').classList.toggle('hidden',!showProject);
+    if (showDashboard) renderProjectCards();else $('projectGrid').textContent='';
+    V3.renderPage(viewMode,activeTab);
+    if (!showProject) {clearProjectContent();for(const id of ['tasksTabCount','articlesTabCount','researchTabCount','auditTabCount','strategyTabCount'])$(id).textContent='0';return;}
     $('projectTitle').textContent = project.name;
     $('projectDescription').textContent = project.description;
     $('projectDescription').classList.toggle('hidden', !project.description);
@@ -144,64 +169,28 @@
     $('researchTabCount').textContent = project.research.length;
     $('auditTabCount').textContent = project.audits.length;
     $('strategyTabCount').textContent = project.strategies.length;
-
-    $('tasksPanel').classList.toggle('hidden', activeTab !== 'tasks');
-    $('articlesPanel').classList.toggle('hidden', activeTab !== 'articles');
-    $('researchPanel').classList.toggle('hidden', activeTab !== 'research');
-    $('auditPanel').classList.toggle('hidden', activeTab !== 'audit');
-    $('strategyPanel').classList.toggle('hidden', activeTab !== 'strategy');
+    for(const t of ['tasks','articles','research','audit','strategy']) $(t+'Panel').classList.toggle('hidden',activeTab!==t);
     V3.renderProjectExtras(project,activeTab);
-    document.querySelectorAll('.workspace-tab').forEach(btn => {
-      const active = btn.dataset.tab === activeTab;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
-    const hints = {
-      tasks: 'Drag tasks between To do and Done.',
-      articles: 'Move each article from Topic to Doing to Done.',
-      research: 'Keep competitor research, notes, and files together.',
-      audit: 'Log project issues, attach evidence, and track fixes.',
-      strategy: 'Keep project plans, decisions, and strategic ideas in one place.'
-    };
-    $('tabHint').textContent = hints[activeTab] || '';
-    renderTasks(project);
-    renderArticles(project);
-    renderResearch(project);
-    renderAudits(project);
-    renderStrategies(project);
-  }
-
-  function renderDashboard() {
-    const projects = state.projects.filter(p=>!p.archived);
-    const tasks = projects.flatMap(p => p.tasks);
-    const done = tasks.filter(t => t.done).length;
-    const overdue = tasks.filter(t => !t.done && t.dueDate && t.dueDate < todayISO()).length;
-    $('dashboardSummary').innerHTML = `
-      <div class="summary-card"><span class="summary-icon blue">☑</span><div><small>Open tasks</small><strong>${tasks.length-done}</strong></div></div>
-      <div class="summary-card"><span class="summary-icon green">✓</span><div><small>Completed</small><strong>${done}</strong></div></div>
-      <div class="summary-card"><span class="summary-icon red">!</span><div><small>Overdue</small><strong>${overdue}</strong></div></div>`;
-    renderProjectCards();
+    if(activeTab==='tasks')renderTasks(project);
+    if(activeTab==='articles')renderArticles(project);
+    if(activeTab==='research')renderResearch(project);
+    if(activeTab==='audit')renderAudits(project);
+    if(activeTab==='strategy')renderStrategies(project);
   }
 
   function renderProjectCards() {
     const query = ($('projectSearch').value || '').trim().toLowerCase();
-    const matches = state.projects.filter(p=>!p.archived).filter(p => `${p.name} ${p.description || ''}`.toLowerCase().includes(query));
+    const matches = state.projects.filter(p=>!p.archived).filter(p => p.name.toLowerCase().includes(query));
     $('projectBrowserCount').textContent = `${matches.length} ${matches.length === 1 ? 'project' : 'projects'}`;
     $('dashboardEmpty').classList.toggle('hidden', matches.length > 0);
     $('dashboardEmptyTitle').textContent = query ? 'No matching projects' : 'No projects yet';
     $('dashboardEmptyText').textContent = query ? 'Try another project name.' : 'Create your first project to get started.';
     $('projectGrid').innerHTML = matches.map(p => {
       const originalIndex = state.projects.findIndex(x => x.id === p.id);
-      const totalTasks = p.tasks.length;
-      const doneTasks = p.tasks.filter(t => t.done).length;
-      const progress = totalTasks ? Math.round(doneTasks / totalTasks * 100) : 0;
-      const openTasks = totalTasks - doneTasks;
       const theme = originalIndex % 5;
       return `<article class="project-card theme-${theme}" data-open-project="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
         <div class="project-card-top"><div class="project-card-mark">${esc((p.name || 'P').trim().slice(0,1).toUpperCase())}</div><span class="project-card-arrow" aria-hidden="true">↗</span></div>
-        <div class="project-card-main"><h3>${esc(p.name)}</h3>${p.description ? `<p>${esc(p.description)}</p>` : ''}</div>
-        <div class="project-card-metrics"><span><b>${openTasks}</b> open tasks</span><span><b>${p.articles.length}</b> articles</span></div>
-        ${totalTasks ? `<div class="project-progress"><div class="project-progress-label"><span>${doneTasks} of ${totalTasks} tasks done</span><b>${progress}%</b></div><div class="progress-track"><i style="width:${progress}%"></i></div></div>` : ''}
+        <div class="project-card-main"><h3>${esc(p.name)}</h3></div>
       </article>`;
     }).join('');
   }
@@ -300,7 +289,7 @@
   }
 
   function openModal(mode, id = null) {
-    if (busy || !cloud.user) return;
+    if (busy || !cloud.user || (mode!=='project'&&!activeProject())) return;
     previousFocus=document.activeElement;
     modalMode = mode;
     editingId = id;
@@ -417,7 +406,7 @@
     const value = Object.fromEntries(formData.entries());
     if (modalMode === 'project') {
       const p = { id: makeId(), name: value.name.trim(), description: (value.description || '').trim(), tasks: [], articles: [], research: [], audits: [], strategies: [], createdAt: new Date().toISOString() };
-      state.projects.push(V3.normalizeProject(p)); V3.activity('Created project',p.name,p.id); state.activeProjectId = p.id; viewMode = 'project'; activeTab = 'tasks';
+      state.projects.push(V3.normalizeProject(p)); V3.activity('Created project',p.name,p.id); state.activeProjectId = p.id; viewMode = 'project'; activeTab = 'overview'; resetProjectFilters();
       saveState(); closeModal(); render(); showToast('Project created. Let’s get to work!'); return;
     }
     if (modalMode === 'editProject' && project) {
@@ -490,7 +479,7 @@
   function deleteResearch(id){deleteLibraryEntry('research',id)}
   function deleteAudit(id){deleteLibraryEntry('audits',id)}
   function deleteStrategy(id){deleteLibraryEntry('strategies',id)}
-  function deleteProject(){const p=activeProject();if(!p)return;if(!confirm('Move "'+p.name+'" and its work to Trash? You can restore it.'))return;V3.softDelete('projects',p,p);state.activeProjectId=null;viewMode='dashboard';activeTab='tasks';closeModal();render();}
+  function deleteProject(){const p=activeProject();if(!p)return;if(!confirm('Move "'+p.name+'" and its work to Trash? You can restore it.'))return;V3.softDelete('projects',p,p);state.activeProjectId=null;viewMode='dashboard';activeTab='overview';closeModal();render();}
   // Legacy IndexedDB is used only when the signed-in owner explicitly imports old local data.
   function openAttachmentDB() {
     if (attachmentDbPromise) return attachmentDbPromise;
@@ -609,7 +598,7 @@
       if(missing.length){if(!confirm('This backup is missing '+missing.length+' file(s). Import records and the available attachments only?')){try{await cloud.client.storage.from('officeflow-attachments').remove([...newIds.values()].map(f=>cloud.path(f)))}catch{}return;}const removeMissing=p=>{for(const c of ['tasks','articles','research','audits','strategies'])for(const r of p[c]||[])if(r.attachments)r.attachments=r.attachments.filter(f=>!missing.includes(f.id));};for(const p of normalized.projects)removeMissing(p);for(const e of normalized.trash||[]){if(e.collection==='projects')removeMissing(e.item);else if(e.item?.attachments)e.item.attachments=e.item.attachments.filter(f=>!missing.includes(f.id));}}
       for(const p of normalized.projects){const old=p.id;p.id=makeId();p.name=p.name+' (imported)';for(const e of normalized.trash||[])if(e.projectId===old)e.projectId=p.id;state.projects.push(p);}
       for(const e of normalized.trash||[]){e.id=makeId();if(e.collection==='projects')e.item.id=makeId();state.trash.push(e);}
-      viewMode='dashboard'; activeTab='tasks';
+      viewMode='dashboard'; activeTab='overview'; state.activeProjectId=null;
       const synced = await saveState(); render();
       showToast(synced ? 'Workspace imported and synced.' : 'Imported locally. Resolve cloud sync before leaving.');
     } catch (error) { console.error(error); showToast(error.message || 'Could not import workspace.'); }
@@ -641,7 +630,6 @@
     if (card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openProject(card.dataset.openProject); }
   });
   $('projectSearch').addEventListener('input', renderProjectCards);
-  $('breadcrumbHome').addEventListener('click', goHome);
   $('dashboardCreateBtn').addEventListener('click', () => openModal('project'));
   $('editProjectBtn').addEventListener('click', () => openModal('editProject'));
 
@@ -652,7 +640,6 @@
   $('addResearchBtn').addEventListener('click', () => openModal('research'));
   $('addAuditBtn').addEventListener('click', () => openModal('audit'));
   $('addStrategyBtn').addEventListener('click', () => openModal('strategy'));
-  document.querySelectorAll('.workspace-tab').forEach(btn => {btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });btn.addEventListener('keydown', e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const tabs=[...document.querySelectorAll('.workspace-tab')];const i=tabs.indexOf(btn);const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;tabs[n].click();tabs[n].focus();})});
 
   // Task board interactions.
   $('tasksPanel').addEventListener('click', event => {
@@ -768,23 +755,23 @@
   $('sidebarScrim').addEventListener('click', () => $('sidebar').classList.remove('open'));
   document.addEventListener('keydown', e=>{if(e.key==='Escape')$('sidebar').classList.remove('open')});
 
-  V3.init({getState:()=>state,getProject:activeProject,getView:()=>viewMode,setView:v=>{viewMode=v==='projects'?'dashboard':v;render();},setTab:t=>{activeTab=t;render();},openProject,openModal,render,save:saveState,toast:showToast,download:downloadAttachment,getAttachment,deleteProject,exportBackup,migrateLegacy,hasLegacy:()=>!!loadState().projects.length,cloud});
+  V3.init({getState:()=>state,getProject:activeProject,getView:()=>viewMode,getTab:()=>activeTab,setView,setTab,openProject,openModal,render,save:saveState,toast:showToast,download:downloadAttachment,getAttachment,deleteProject,exportBackup,migrateLegacy,hasLegacy:()=>!!loadState().projects.length,cloud});
   cloud.start({
     onWorkspace: workspace => {
       const current=state.activeProjectId;
       state = V3.normalizeWorkspace({...workspace,projects:(Array.isArray(workspace?.projects)?workspace.projects:[]).map(normaliseProject)});
-      if(current&&state.projects.some(p=>p.id===current)) state.activeProjectId=current;
-      else if(viewMode==='project') {viewMode='dashboard';activeTab='tasks';}
+      if(viewMode==='project'&&current&&state.projects.some(p=>p.id===current&&!p.archived)) state.activeProjectId=current;
+      else if(viewMode==='project') {viewMode='dashboard';activeTab='overview';resetProjectFilters();}
       closeModal(); render(); V3.onWorkspace();
     },
     onLock: () => {
-      state=blankState(); viewMode='dashboard'; activeTab='tasks'; closeModal(); V3.onLock();
+      state=blankState(); viewMode='dashboard'; activeTab='overview'; state.activeProjectId=null; closeModal(); V3.onLock();
       // Clear all rendered user data, including hidden project panels.
       render();
       for (const id of ['projectGrid','todoList','doneList','articleBoard','researchGrid','auditGrid','strategyGrid']) {
         const element=$(id); if(element)element.textContent='';
       }
-      for(const e of ['v3Page','v3TaskList','v3ProjectOverview','v3ProjectFiles'])if($(e))$(e).textContent='';
+      for(const e of ['v3Page','v3TaskList','v3ProjectOverview'])if($(e))$(e).textContent='';
       $('projectTitle').textContent='';$('projectDescription').textContent='';
       $('projectSearch').value='';$('researchSearch').value='';$('auditSearch').value='';$('strategySearch').value='';
     },

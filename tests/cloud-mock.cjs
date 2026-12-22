@@ -33,10 +33,10 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  a.el('authSignup').click();assert.equal(a.el('authName').required,true);a.el('authName').value='Test-User';a.el('authEmail').value='test@example.test';a.el('authPassword').value='short';await a.cloud.submitAuth();assert.equal(signups.length,0);
  a.el('authPassword').value='strong-test-only-password';await a.cloud.submitAuth();assert.equal(signups[0].options.data.display_name,'Test-User');assert.equal(a.el('authName').disabled,true);
  await login(a,'alice@example.test');
- assert(!a.el('projectList'));assert(!a.el('newProjectBtn'));assert(!a.el('topExportBtn'));assert(!a.el('cloudSignOut'));assert(!a.d.querySelector('[data-v3-nav=projects]'));assert.equal(a.d.querySelectorAll('[data-v3-nav=dashboard]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));assert.equal(a.d.querySelectorAll('#dashboardCreateBtn').length,1);
+ assert(!a.el('dashboardSummary'));assert(a.el('sidebar').classList.contains('hidden'));assert(a.el('v3GlobalSearch').classList.contains('hidden'));assert(!a.el('projectList'));assert(!a.el('newProjectBtn'));assert(!a.el('topExportBtn'));assert(!a.el('cloudSignOut'));assert(!a.d.querySelector('[data-v3-nav=projects]'));assert.equal(a.d.querySelectorAll('[data-v3-nav=dashboard]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));assert.equal(a.d.querySelectorAll('#dashboardCreateBtn').length,1);
  a.el('dashboardCreateBtn').click();a.el('fieldName').value='Private Alice project';a.el('fieldDescription').value='Only Alice';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
  assert.equal(rows.get('alice').workspace.projects[0].name,'Private Alice project');
- a.d.querySelector('[data-v3-nav=dashboard]').click();assert.equal(a.el('projectGrid').querySelectorAll('[data-open-project]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));a.el('projectGrid').querySelector('[data-open-project]').click();assert(a.el('dashboardScreen').classList.contains('hidden'));assert(!a.el('projectScreen').classList.contains('hidden'));
+ a.d.querySelector('[data-v3-nav=dashboard]').click();assert.equal(a.el('projectGrid').querySelectorAll('[data-open-project]').length,1);assert(!a.el('dashboardScreen').classList.contains('hidden'));a.el('projectGrid').querySelector('[data-open-project]').click();assert(a.el('dashboardScreen').classList.contains('hidden'));assert(!a.el('projectScreen').classList.contains('hidden'));assert(!a.el('sidebar').classList.contains('hidden'));assert(!a.el('v3ProjectOverview').classList.contains('hidden'));a.d.querySelector('[data-v3-nav=tasks]').click();
  a.el('addTaskBtn').click();a.el('fieldTitle').value='Alice task';a.el('modalForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(20);assert.equal(rows.get('alice').workspace.projects[0].tasks.length,1);
  const b=device();await wait(10);await login(b,'alice@example.test');assert(b.el('projectGrid').textContent.includes('Private Alice project'));
  // Cloud files isolated by path and persist across same-account devices.
@@ -60,9 +60,10 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  p=rows.get('alice').workspace.projects[0];assert(p.tasks.find(x=>x.id===t.id).done);assert(p.tasks.some(x=>x.title===t.title&&!x.done&&x.dueDate==='2026-12-28'));
  a.d.querySelector('[data-action="delete-task"][data-id="'+t.id+'"]').click();await wait(20);
  assert(rows.get('alice').workspace.trash.some(e=>e.item.id===t.id));
- a.d.querySelector('[data-v3-nav="trash"]').click();a.d.querySelector('[data-v3-action="restore"]').click();await wait(30);
+ a.d.querySelector('[data-v3-nav="settings"]').click();a.d.querySelector('[data-page="trash"]').click();a.d.querySelector('[data-v3-action="restore"]').click();await wait(30);
  assert(rows.get('alice').workspace.projects[0].tasks.some(x=>x.id===t.id));assert.equal(rows.get('alice').workspace.trash.length,0);
- // Dashboard and global search.
+ // Dashboard and project search.
+ a.d.querySelector('[data-v3-nav=dashboard]').click();a.el('projectGrid').querySelector('[data-open-project]').click();
  a.d.querySelector('[data-v3-nav="day"]').click();assert(a.el('v3Page').textContent.includes('My Day'));
  a.el('v3GlobalSearch').click();a.el('v3GlobalQuery').value='Recurring';a.el('v3GlobalQuery').dispatchEvent(new a.w.Event('input',{bubbles:true}));assert(a.el('v3SearchResults').textContent.includes('Recurring SEO review'));
  a.d.querySelector('[data-v3-action="close-dialog"]').click();
@@ -75,6 +76,28 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  a.el('v3DialogForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
  assert.equal(rows.get('alice').workspace.projects[0].seoRows[0].clicks,15);
  a.d.querySelector('[data-v3-nav="reports"]').click();assert(a.el('v3Page').textContent.includes('Private Alice project'));
+ // Seed a second project through the mock cloud only (no production data).
+ const seed=JSON.parse(JSON.stringify(rows.get('alice').workspace));
+ const p2={id:'work-b',name:'Second project',description:'Private second description',tasks:[{id:'work-b-task',title:'Exclusive second task',description:'B-only details',dueDate:'2026-12-21',priority:'high',done:false,stage:'todo'}],articles:[{id:'work-b-article',title:'Exclusive second article',status:'topic',publishDate:'2026-12-21',attachments:[{id:'b-file',name:'Second-private-file.txt',type:'text/plain',size:34}]}],research:[{id:'work-b-research',title:'Exclusive second research',notes:'Research B',attachments:[]}],audits:[{id:'work-b-audit',title:'Exclusive second audit',status:'open',severity:'high',attachments:[]}],strategies:[{id:'work-b-strategy',title:'Exclusive second strategy',status:'planned',attachments:[]}],seoRows:[{id:'b-seo',key:'date|2026-12-21|',dimension:'date',name:'2026-12-21',date:'2026-12-21',clicks:987,impressions:1000,position:4}],keywords:[{id:'b-keyword',keyword:'Exclusive second keyword',position:4}]};
+ seed.projects.push(p2);await b.cloud.refresh();assert.equal(await b.cloud.save(seed),true);await a.cloud.refresh();
+ const go=route=>a.d.querySelector('[data-v3-nav="'+route+'"]').click();
+ go('dashboard');assert.equal(a.el('projectGrid').querySelectorAll('[data-open-project]').length,2);
+ assert(a.el('sidebar').classList.contains('hidden'));assert(a.el('projectScreen').classList.contains('hidden'));assert.equal(a.el('v3Page').textContent,'');
+ assert(!a.el('projectGrid').textContent.includes('Exclusive second task'));assert(!a.el('projectGrid').textContent.includes('Private second description'));assert(!a.el('projectGrid').textContent.includes('open tasks'));
+ assert.equal(a.d.querySelectorAll('.project-card-metrics,.project-progress').length,0);
+ a.el('projectGrid').querySelector('[data-open-project="work-b"]').click();assert.equal(a.el('projectTitle').textContent,'Second project');assert(!a.el('v3ProjectOverview').textContent.includes('Alice task'));
+ for(const [route,selector,expected] of [['tasks','tasksPanel','Exclusive second task'],['articles','articlesPanel','Exclusive second article'],['research','researchPanel','Exclusive second research'],['audit','auditPanel','Exclusive second audit'],['strategy','strategyPanel','Exclusive second strategy'],['day','v3Page','Exclusive second task'],['seo','v3Page','Exclusive second keyword'],['files','v3Page','Second-private-file.txt'],['reports','v3Page','Second project']]){
+  go(route);assert(a.el(selector).textContent.includes(expected),route+' must contain current project data');assert(!a.el(selector).textContent.includes('Alice task'),route+' leaked first project');assert(!a.el(selector).textContent.includes('Recurring SEO review'),route+' leaked first project');
+ }
+ assert.equal(a.w.OfficeV3.reportData().length,1);assert.equal(a.w.OfficeV3.reportData()[0].project,'Second project');
+ go('calendar');assert(!a.el('v3Page').textContent.includes('Recurring SEO review'));
+ go('seo');assert(!a.el('v3SEOProject'));assert(!a.el('v3ReportProject'));assert(a.el('v3Page').textContent.includes('987'));
+ a.el('v3GlobalSearch').click();a.el('v3GlobalQuery').value='Alice';a.el('v3GlobalQuery').dispatchEvent(new a.w.Event('input',{bubbles:true}));assert(a.el('v3SearchResults').textContent.includes('No matches.'));
+ a.el('v3GlobalQuery').value='Exclusive second';a.el('v3GlobalQuery').dispatchEvent(new a.w.Event('input',{bubbles:true}));assert(a.el('v3SearchResults').textContent.includes('Exclusive second task'));a.d.querySelector('[data-v3-action="close-dialog"]').click();
+ go('day');a.d.querySelector('[data-v3-action="quick-task"]').click();assert(!a.el('v3DialogForm').querySelector('[name=pid]'));a.el('v3DialogForm').querySelector('[name=title]').value='Second quick task';a.el('v3DialogForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await wait(30);
+ assert(rows.get('alice').workspace.projects.find(p=>p.id==='work-b').tasks.some(t=>t.title==='Second quick task'));assert(!rows.get('alice').workspace.projects[0].tasks.some(t=>t.title==='Second quick task'));
+ go('dashboard');a.el('projectGrid').querySelector('[data-open-project="'+rows.get('alice').workspace.projects[0].id+'"]').click();go('tasks');assert(a.el('tasksPanel').textContent.includes('Alice task'));assert(!a.el('tasksPanel').textContent.includes('Exclusive second task'));
+ go('seo');assert(!a.el('v3Page').textContent.includes('Exclusive second keyword'));go('files');assert(!a.el('v3Page').textContent.includes('Second-private-file.txt'));go('reports');assert.equal(a.w.OfficeV3.reportData()[0].project,'Private Alice project');assert(!a.el('v3Page').textContent.includes('Second project'));
  a.d.querySelector('[data-v3-nav="settings"]').click();assert.equal(a.d.querySelectorAll('[data-v3-action=backup]').length,1);assert.equal(a.d.querySelectorAll('[data-v3-action=signout]').length,1);assert.equal(a.d.querySelectorAll('[data-v3-action=sync]').length,1);a.el('v3Theme').value='dark';a.el('v3Theme').dispatchEvent(new a.w.Event('change',{bubbles:true}));await wait(20);assert.equal(a.d.documentElement.dataset.theme,'dark');
  // Different-device edits on different records must merge rather than overwrite.
  await b.cloud.refresh();let base=JSON.parse(JSON.stringify(rows.get('alice').workspace)),la=JSON.parse(JSON.stringify(base)),lb=JSON.parse(JSON.stringify(base));la.projects[0].description='Device A description';lb.projects[0].tasks[0].description='Device B task description';
@@ -86,5 +109,5 @@ async function login(x,email){x.el('authEmail').value=email;x.el('authPassword')
  await b.cloud.manualSync();assert.equal(b.cloud.conflict,false);assert(b.el('projectGrid').textContent.includes('Device A updated'));
  await a.cloud.signOut();await wait(10);assert(a.el('officeflowShell').classList.contains('hidden'));assert(!a.el('projectGrid').textContent.includes('Private Alice'));assert(!a.el('projectTitle').textContent);
  for(const x of [a,b,c])x.dom.window.close();
- console.log('PASS: dashboard-only projects, simplified navigation, auth gate, regression flows, account isolation, attachments, recurrence, checklist, tags, Trash restore, global search, month/week/day calendar, CSV parser, manual SEO, reporting, dark theme, disjoint-device merge, conflict handling and logout.');
+ console.log('PASS: project-only directory, isolated project navigation and data (tasks, articles, notes, audits, strategy, calendar, SEO, files, reports and quick add), auth gate, regression flows, account isolation, attachments, recurrence, checklist, tags, Trash restore, global search, month/week/day calendar, CSV parser, manual SEO, reporting, dark theme, disjoint-device merge, conflict handling and logout.');
 })().catch(e=>{console.error(e);process.exit(1)});

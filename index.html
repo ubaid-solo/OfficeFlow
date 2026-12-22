@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101424">
-  <title>OfficeFlow V3 — Workspace</title>
+  <title>OfficeFlow — Projects</title>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="v3.css?v=3.1">
-  <link rel="stylesheet" href="gloss.css?v=3.1">
+  <link rel="stylesheet" href="v3.css?v=3.2">
+  <link rel="stylesheet" href="gloss.css?v=3.2">
 </head>
 <body>
   <section id="cloudGate" class="cloud-gate" aria-labelledby="authHeading">
@@ -27,15 +27,15 @@
       <div class="cloud-privacy-note"><span class="local-dot"></span> Your account owns its workspace and private attachments.</div>
     </div>
   </section>
-  <div class="app-shell hidden" id="officeflowShell">
-    <aside class="sidebar" id="sidebar">
+  <div class="app-shell project-directory hidden" id="officeflowShell">
+    <aside class="sidebar hidden" id="sidebar">
       <div class="brand-row">
         <div class="brand-mark">O</div>
         <div class="brand-copy"><strong>OfficeFlow</strong></div>
         <button class="icon-btn mobile-close" id="closeSidebar" aria-label="Close sidebar">×</button>
       </div>
 
-      <nav id="v3Nav" aria-label="Workspace navigation"></nav>
+      <nav id="v3Nav" aria-label="Project navigation"></nav>
       <div class="sidebar-bottom">
         <div class="local-note"><span class="local-dot"></span><div><strong>Private workspace</strong><small id="cloudEmail"></small></div></div>
       </div>
@@ -45,30 +45,28 @@
     <main class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn menu-btn" id="openSidebar" aria-label="Open sidebar">☰</button>
-          <div class="breadcrumb"><button id="breadcrumbHome" class="hidden">Dashboard</button><b id="breadcrumbDivider" class="hidden">/</b><strong id="breadcrumbProject">Dashboard</strong></div>
+          <button class="icon-btn menu-btn" id="openSidebar" aria-label="Open project navigation">☰</button>
+          <div class="breadcrumb"><button id="breadcrumbHome" data-v3-nav="dashboard" class="office-home"><span class="directory-logo">O</span><span id="homeLabel">OfficeFlow</span></button><b id="breadcrumbDivider" class="hidden">/</b><strong id="breadcrumbProject" class="hidden"></strong></div>
         </div>
         <div class="topbar-right">
-          <button id="v3GlobalSearch" class="v3-btn v3-global-search" data-v3-action="search" aria-label="Search workspace"></button><span class="save-status" role="status" aria-live="polite">Checking connection…</span>
+          <button id="v3GlobalSearch" class="v3-btn v3-global-search hidden" data-v3-action="search" aria-label="Search selected project"></button><button id="v3SettingsBtn" class="v3-btn account-settings" data-v3-nav="settings" aria-label="Settings"></button><span class="save-status" role="status" aria-live="polite">Checking connection…</span>
         </div>
       </header>
 
       <section class="content-wrap" id="contentWrap">
         <section class="dashboard-screen hidden" id="dashboardScreen">
           <div class="dashboard-heading">
-            <div><h1>Dashboard</h1><p>Your work, in one place.</p></div>
+            <div><h1>Projects</h1><p>Select a project to open its workspace.</p></div>
             <button class="primary-btn" id="dashboardCreateBtn">＋ New project</button>
           </div>
-          <div class="dashboard-summary" id="dashboardSummary"></div>
           <div class="project-browser-bar">
-            <div class="project-section-heading"><h2>Projects</h2><span class="project-browser-count" id="projectBrowserCount">0 projects</span></div>
+            <span class="project-browser-count" id="projectBrowserCount">0 projects</span>
             <label class="project-search"><span>⌕</span><input type="search" id="projectSearch" aria-label="Search projects" placeholder="Search projects..."></label>
           </div>
           <div class="project-grid" id="projectGrid"></div>
           <div class="dashboard-empty hidden" id="dashboardEmpty"><span class="empty-folder">▱</span><strong id="dashboardEmptyTitle">No projects yet</strong><span id="dashboardEmptyText">Create your first project to get started.</span></div>
         </section>
 
-        <section id="v3Page" class="v3-page hidden"></section>
         <div class="project-screen hidden" id="projectScreen">
           <div class="project-heading">
             <div class="project-title-wrap">
@@ -81,19 +79,7 @@
             </div>
           </div>
 
-          <div class="workspace-tabs-row">
-            <div class="workspace-tabs" role="tablist" aria-label="Project sections">
-              <button class="workspace-tab" data-tab="overview" role="tab" aria-selected="false">Overview</button>
-              <button class="workspace-tab active" data-tab="tasks" role="tab" aria-selected="true"><span class="tab-icon">☑</span> Tasks <span class="tab-count" id="tasksTabCount">0</span></button>
-              <button class="workspace-tab" data-tab="articles" role="tab" aria-selected="false"><span class="tab-icon">▤</span> Articles <span class="tab-count" id="articlesTabCount">0</span></button>
-              <button class="workspace-tab" data-tab="research" role="tab" aria-selected="false"><span class="tab-icon">⌕</span> Research <span class="tab-count" id="researchTabCount">0</span></button>
-              <button class="workspace-tab" data-tab="audit" role="tab" aria-selected="false"><span class="tab-icon">!</span> Audit <span class="tab-count" id="auditTabCount">0</span></button>
-              <button class="workspace-tab" data-tab="strategy" role="tab" aria-selected="false"><span class="tab-icon">✦</span> Strategy <span class="tab-count" id="strategyTabCount">0</span></button><button class="workspace-tab" data-tab="files" role="tab" aria-selected="false">Files</button>
-            </div>
-            <div class="tab-hint" id="tabHint">Drag tasks between To do and Done.</div>
-          </div>
-
-          <section id="v3ProjectOverview" class="tab-panel hidden"></section><section id="v3ProjectFiles" class="tab-panel hidden"></section>
+          <section id="v3ProjectOverview" class="tab-panel hidden"></section>
           <section class="tab-panel" id="tasksPanel">
             <div class="panel-toolbar">
               <div><h2>Tasks</h2></div>
@@ -158,6 +144,7 @@
             <div class="research-empty hidden" id="strategyEmpty"><span class="research-empty-icon">✦</span><strong id="strategyEmptyTitle">Your strategy library is empty</strong><span id="strategyEmptyText">Save a plan, decision, idea, or long-term direction for this project.</span></div>
           </section>
         </div>
+        <section id="v3Page" class="v3-page hidden"></section>
       </section>
     </main>
   </div>
@@ -178,8 +165,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
   <script src="cloud-config.js"></script>
   <script src="sync-core.js"></script>
-  <script src="cloud.js?v=3.1"></script>
-  <script src="v3.js?v=3.1"></script>
-  <script src="app.js?v=3.1"></script>
+  <script src="cloud.js?v=3.2"></script>
+  <script src="v3.js?v=3.2"></script>
+  <script src="app.js?v=3.2"></script>
 </body>
 </html>
