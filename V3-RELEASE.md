@@ -27,3 +27,8 @@ Dashboard is the sole project directory, with a single create action and concise
 - Selecting a project opens its Overview and one sidebar for Tasks, Articles, Research, Audit, Strategy, My Day, Calendar, SEO Performance, Files and Reports. Settings remains an account control, with Archive & Trash and backups. No database migration.
 - Searches, reminders, reports, file previews, SEO imports and quick tasks use the selected project. Filters and transient views reset on a project switch. Explicit Move task remains available; it is the only intentional cross-project task operation.
 - Regression harness tests separate project data across all project sections, plus existing cloud and account isolation.
+
+## V3.3 — private AI connections
+- Added authenticated remote MCP: project data read, task creation and updates.
+- OAuth consent, read-only option, per-connection revocation, optimistic revision sync.
+- See MCP-README.md for setup, features, and limits.

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; connect-src https://lygqtpxisbcdaquuvplz.supabase.co; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>OfficeFlow — AI Connections</title>
+<link rel="stylesheet" href="mcp-connect.css?v=1">
+</head>
+<body>
+<main class="connection-card">
+  <header><a href="./" class="brand"><span class="brand-mark">O</span> OfficeFlow</a><a href="./" class="back">Back to projects</a></header>
+  <section id="status" role="status" aria-live="polite">Checking your OfficeFlow session…</section>
+  <section id="login" hidden>
+    <h1>Sign in to OfficeFlow</h1>
+    <p>Use your existing personal account. Your password is never shared with the AI client.</p>
+    <form id="loginForm">
+      <label>Email address<input id="email" type="email" autocomplete="email" required></label>
+      <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" id="loginButton" type="submit">Sign in</button>
+    </form>
+    <a class="back" href="./">Forgot password? Open OfficeFlow</a>
+  </section>
+  <section id="consent" hidden>
+    <div class="eyebrow">AI CONNECTION REQUEST</div>
+    <h1>Allow access to OfficeFlow?</h1>
+    <p id="clientName"></p>
+    <p class="muted">Signed in as <strong id="consentEmail"></strong></p>
+    <div class="permissions">
+      <strong>Requested permissions</strong>
+      <ul id="scopes"></ul>
+      <p class="muted">Your workspace stays private. AI cannot delete projects or tasks, change your account, or access the database directly through this connection.</p>
+    </div>
+    <label id="readOnlyRow" class="checkbox"><input id="readOnly" type="checkbox"> Allow read-only access instead</label>
+    <p class="callback">Return to: <span id="callback"></span></p>
+    <div class="actions"><button id="deny" class="secondary">Deny</button><button id="approve" class="primary">Allow connection</button></div>
+    <button class="link-button" id="switchAccount">Sign out and switch account</button>
+  </section>
+  <section id="manage" hidden>
+    <div class="eyebrow">PRIVATE WORKSPACE</div>
+    <h1>AI connections</h1>
+    <p>Connect your AI assistant and manage what has access to your projects.</p>
+    <label>MCP server URL<input id="serverUrl" readonly></label>
+    <div class="actions"><button id="copy" class="primary">Copy server URL</button><a class="secondary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT plugins</a></div>
+    <ol class="steps">
+      <li>Add a custom MCP server in your AI client.</li>
+      <li>Enter the server URL and select OAuth (dynamic client registration).</li>
+      <li>Sign in and choose the permissions you want to grant.</li>
+    </ol>
+    <h2>Authorized assistants</h2>
+    <p class="muted" id="manageEmail"></p>
+    <div id="connections"></div>
+    <p class="muted small">Revoking a connection immediately prevents further requests with its tokens. It does not delete any of your project data.</p>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
+<script src="cloud-config.js"></script>
+<script src="mcp-connect.js?v=1"></script>
+</body>
+</html>
